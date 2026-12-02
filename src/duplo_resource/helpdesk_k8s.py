@@ -10,13 +10,19 @@ Platform already owns the plain name (configmap, secret, cronjob, job,
 ingress, pvc, storageclass), matching the ``hd_lambda``/``hd_user``
 precedent.
 """
+import os
+from pathlib import Path
 from urllib.parse import quote_plus
+
+import yaml
 
 from duplocloud.commander import Command, Resource
 from duplocloud.errors import DuploError
 from duplo_resource.helpdesk import (
     HelpdeskResource, HelpdeskWorkspaceResource)
 from duplo_resource.helpdesk_client import unwrap_data
+from duplo_resource.helpdesk_jit import cached_credential, utc_expiry
+from duplo_resource.jit import INSTALL_HINT, _mask_in_ci
 import duplocloud.args as args
 
 
@@ -291,3 +297,142 @@ class DuploK8sCredentials(HelpdeskResource):
           f"The AI HelpDesk returned no credentials for cluster "
           f"'{name or cid}'")
     return creds
+
+  @Command()
+  def exec_credential(self,
+                      name: args.NAME = None,
+                      id: args.ID = None) -> dict:
+    """Kubernetes exec credential for a helpdesk cluster.
+
+    Returns the credential in the form kubectl's exec plugin reads.
+    It is cached until it expires, so kubectl does not mint a new
+    token on every command. The expiry comes from the helpdesk when
+    it sends one, and is five minutes otherwise.
+
+    Usage: CLI Usage
+      ```sh
+      duploctl k8s_credentials exec_credential <cluster name>
+      duploctl k8s_credentials exec_credential --id <cluster id>
+      ```
+
+    Args:
+      name: The cluster name.
+      id: The cluster id. Skips the name lookup when provided.
+
+    Returns:
+      credentials: A client.authentication.k8s.io/v1beta1
+        ExecCredential.
+
+    Raises:
+      DuploError: If neither name nor id is given.
+      DuploNotFound: If no cluster matches.
+    """
+    key = self.duplo.load("cache").key_for(
+        f"helpdesk,{self.workspace_id},cluster,{id or name},k8s-creds")
+    creds = cached_credential(
+        self.duplo, key,
+        lambda: self._exec_credential(self.find(name=name, id=id)),
+        lambda c: c.get("status", {}).get("expirationTimestamp"))
+    _mask_in_ci([creds.get("status", {}).get("token")])
+    return creds
+
+  def _exec_credential(self, creds: dict) -> dict:
+    """Reshape a helpdesk jitAccess response into an ExecCredential."""
+    cluster = {"server": creds.get("apiServer"), "config": None}
+    if (ca := creds.get("certificateAuthorityDataBase64")):
+      cluster["certificate-authority-data"] = ca
+    return {
+      "kind": "ExecCredential",
+      "apiVersion": "client.authentication.k8s.io/v1beta1",
+      "spec": {"cluster": cluster, "interactive": False},
+      "status": {
+        "token": creds.get("token"),
+        "expirationTimestamp": utc_expiry(creds.get("tokenExpiresAtUtc")),
+      },
+    }
+
+  @Command()
+  def update_kubeconfig(self,
+                        name: args.NAME = None,
+                        id: args.ID = None,
+                        save: bool = True) -> dict:
+    """Add a helpdesk cluster to the kubeconfig.
+
+    Writes a cluster, a user and a context, and makes the context
+    current. The user runs ``duploctl k8s_credentials exec_credential``
+    as a kubectl exec plugin, so kubectl refreshes the token itself
+    and no token is written to the file. The command inherits the
+    ``--host``, workspace, ``--admin`` and ``--interactive`` flags
+    from this one. Honors the ``KUBECONFIG`` environment variable.
+
+    Usage: CLI Usage
+      ```sh
+      duploctl k8s_credentials update_kubeconfig <cluster name> -W <workspace>
+      ```
+
+    Args:
+      name: The cluster name.
+      id: The cluster id. Skips the name lookup when provided.
+      save: Write the file. This is a code only option.
+
+    Returns:
+      message: Where the kubeconfig was written, or the kubeconfig
+        itself when save is False.
+
+    Raises:
+      DuploError: If neither name nor id is given.
+      DuploNotFound: If no cluster matches.
+    """
+    cid = id or self._id_of(self._find_in_workspace(name, None))
+    creds = self.find(id=cid)
+    label = creds.get("name") or name or cid
+    path = os.environ.get("KUBECONFIG", f"{Path.home()}/.kube/config")
+    kubeconfig = self._read_kubeconfig(path)
+    cluster = {"server": creds.get("apiServer")}
+    if (ca := creds.get("certificateAuthorityDataBase64")):
+      cluster["certificate-authority-data"] = ca
+    else:
+      cluster["insecure-skip-tls-verify"] = True
+    context = {"cluster": label, "user": label}
+    if (ns := creds.get("defaultNamespace")):
+      context["namespace"] = ns
+    cmd = self.duplo.build_command(
+        "k8s_credentials", "exec_credential", "--id", cid)
+    self._upsert(kubeconfig, "clusters", {"name": label, "cluster": cluster})
+    self._upsert(kubeconfig, "users", {"name": label, "user": {"exec": {
+      "apiVersion": "client.authentication.k8s.io/v1beta1",
+      "installHint": INSTALL_HINT,
+      "command": "duploctl",
+      "args": cmd,
+    }}})
+    self._upsert(kubeconfig, "contexts", {"name": label, "context": context})
+    kubeconfig["current-context"] = label
+    if not save:
+      return kubeconfig
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w") as f:
+      yaml.safe_dump(kubeconfig, f)
+    return {"message": f"kubeconfig updated successfully to {path}"}
+
+  @staticmethod
+  def _read_kubeconfig(path: str) -> dict:
+    """Load the kubeconfig, or an empty one when the file is missing."""
+    config = None
+    if os.path.exists(path):
+      with open(path) as f:
+        config = yaml.safe_load(f)
+    config = config or {"apiVersion": "v1", "kind": "Config",
+                        "preferences": {}}
+    for section in ("clusters", "users", "contexts"):
+      config[section] = config.get(section) or []
+    return config
+
+  @staticmethod
+  def _upsert(kubeconfig: dict, section: str, item: dict) -> None:
+    """Replace the same-named entry in a section, or append the item."""
+    entries = kubeconfig[section]
+    for i, entry in enumerate(entries):
+      if entry.get("name") == item["name"]:
+        entries[i] = item
+        return
+    entries.append(item)

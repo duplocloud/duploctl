@@ -1,5 +1,8 @@
+import configparser
+import shlex
+
 import pytest
-from duplocloud.errors import DuploError
+from duplocloud.errors import DuploError, DuploExpiredCache
 from duplo_resource.helpdesk_aws import DuploAwsCredentials
 
 _WID = "ws-1"
@@ -129,3 +132,120 @@ class TestAwsCredentials:
             post_response={"success": True, "data": {}})
         with pytest.raises(DuploError, match="no AWS credentials"):
             resource.find(name="a")
+
+
+def _jit_resource(mocker, creds=None):
+    """An aws_credentials resource with a cold cache and a stubbed find."""
+    resource = _make_resource(mocker)
+    resource.duplo.nocache = False
+    cache = resource.duplo.load.return_value
+    cache.key_for.side_effect = lambda name: name
+    cache.get.side_effect = DuploExpiredCache("k")
+    resource.duplo.build_command.side_effect = (
+        lambda *a: list(a) + ["--host", "https://hd.example",
+                              "--workspace-id", _WID])
+    mocker.patch.object(resource, "find",
+                        return_value=dict(creds or _CREDS))
+    return resource, cache
+
+
+@pytest.mark.unit
+class TestAwsCredentialProcess:
+    def test_credential_process_shape(self, mocker):
+        resource, _ = _jit_resource(
+            mocker, {**_CREDS, "expiration": "2026-12-02T10:00:00.1234567Z"})
+        assert resource.credential_process(name="aws-prod") == {
+            "Version": 1, "AccessKeyId": "AKIA123",
+            "SecretAccessKey": "sk", "SessionToken": "st",
+            "Expiration": "2026-12-02T10:00:00+00:00"}
+
+    def test_credential_process_passes_target_to_find(self, mocker):
+        resource, _ = _jit_resource(mocker)
+        resource.credential_process(resource_group="duploctl-qa",
+                                    environment="qa")
+        resource.find.assert_called_once_with(
+            name=None, id=None, resource_group="duploctl-qa",
+            resource_group_id=None, environment="qa", environment_id=None)
+
+    def test_credential_process_cache_key_per_target(self, mocker):
+        resource, cache = _jit_resource(mocker)
+        resource.credential_process(name="aws-prod")
+        resource.credential_process(resource_group="duploctl-qa")
+        keys = [c.args[0] for c in cache.set.call_args_list]
+        assert len(keys) == 2 and keys[0] != keys[1]
+        assert all(_WID in k for k in keys)
+
+
+@pytest.mark.unit
+class TestAwsUpdateConfig:
+    def test_update_aws_config_writes_profile(self, mocker, monkeypatch,
+                                              tmp_path):
+        path = tmp_path / "config"
+        monkeypatch.setenv("AWS_CONFIG_FILE", str(path))
+        resource, _ = _jit_resource(mocker)
+        resource.update_aws_config(profile="qa-hd",
+                                   resource_group="duploctl-qa")
+        text = path.read_text()
+        cp = configparser.ConfigParser()
+        cp.read(path)
+        section = cp["profile qa-hd"]
+        assert section["region"] == "us-east-2"
+        assert section["credential_process"].startswith(
+            "duploctl aws_credentials credential_process "
+            "--resource-group duploctl-qa --host https://hd.example")
+        assert "AKIA123" not in text and "sk" not in section.values()
+
+    def test_update_aws_config_default_profile(self, mocker, monkeypatch,
+                                               tmp_path):
+        path = tmp_path / "config"
+        monkeypatch.setenv("AWS_CONFIG_FILE", str(path))
+        resource, _ = _jit_resource(mocker)
+        resource.update_aws_config(name="aws-prod")
+        cp = configparser.ConfigParser()
+        cp.read(path)
+        assert cp.sections() == ["profile duplo-helpdesk"]
+        assert "credential_process aws-prod " in (
+            cp["profile duplo-helpdesk"]["credential_process"])
+
+    def test_update_aws_config_rerun_updates_profile(self, mocker,
+                                                     monkeypatch, tmp_path):
+        path = tmp_path / "config"
+        monkeypatch.setenv("AWS_CONFIG_FILE", str(path))
+        resource, _ = _jit_resource(mocker)
+        resource.update_aws_config(profile="qa-hd", name="aws-prod")
+        resource.update_aws_config(profile="qa-hd",
+                                   resource_group="duploctl-qa")
+        cp = configparser.ConfigParser()
+        cp.read(path)
+        assert cp.sections() == ["profile qa-hd"]
+        assert "duploctl-qa" in cp["profile qa-hd"]["credential_process"]
+
+
+@pytest.mark.unit
+class TestAwsReviewFixes:
+    def test_cache_key_differs_by_environment(self, mocker):
+        resource, cache = _jit_resource(mocker)
+        resource.credential_process(resource_group="app", environment="dev")
+        resource.credential_process(resource_group="app",
+                                    environment="prod")
+        keys = [c.args[0] for c in cache.set.call_args_list]
+        assert keys[0] != keys[1]
+
+    def test_cache_key_differs_by_target_kind(self, mocker):
+        resource, cache = _jit_resource(mocker)
+        resource.credential_process(name="app")
+        resource.credential_process(resource_group="app")
+        keys = [c.args[0] for c in cache.set.call_args_list]
+        assert keys[0] != keys[1]
+
+    def test_update_aws_config_quotes_names_with_spaces(self, mocker,
+                                                       monkeypatch,
+                                                       tmp_path):
+        path = tmp_path / "config"
+        monkeypatch.setenv("AWS_CONFIG_FILE", str(path))
+        resource, _ = _jit_resource(mocker)
+        resource.update_aws_config(profile="p", name="My Scope 100%")
+        cp = configparser.RawConfigParser()
+        cp.read(path)
+        cmd = cp["profile p"]["credential_process"]
+        assert shlex.split(cmd)[3] == "My Scope 100%"

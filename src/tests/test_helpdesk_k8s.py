@@ -1,6 +1,8 @@
 import pytest
+import yaml
 from duplocloud.errors import (
-    DuploError, DuploFailedResource, DuploNotFound, DuploStillWaiting)
+    DuploError, DuploExpiredCache, DuploFailedResource, DuploNotFound,
+    DuploStillWaiting)
 from duplo_resource.helpdesk import HelpdeskWorkspaceResource
 from duplo_resource.helpdesk_k8s import (
     DuploHelpdeskConfigMap, DuploHelpdeskSecret, DuploHelpdeskCronJob,
@@ -492,3 +494,159 @@ class TestK8sCredentials:
         cmds = commands_for("k8s_credentials")
         for verb in ("create", "update", "delete", "apply"):
             assert verb not in cmds
+
+
+_CLUSTER_CREDS = {"apiServer": "https://eks.example",
+                  "token": "k8s-jit-token",
+                  "certificateAuthorityDataBase64": "Y2E=",
+                  "defaultNamespace": "duplo-ai",
+                  "name": "prod-eks"}
+
+
+def _jit_resource(mocker, creds=_CLUSTER_CREDS):
+    """A k8s_credentials resource with a cold cache and a stubbed find."""
+    resource = _make_resource(mocker, DuploK8sCredentials)
+    resource.duplo.nocache = False
+    cache = resource.duplo.load.return_value
+    cache.key_for.side_effect = lambda name: name
+    cache.get.side_effect = DuploExpiredCache("k")
+    mocker.patch.object(resource, "find", return_value=dict(creds))
+    return resource, cache
+
+
+@pytest.mark.unit
+class TestK8sExecCredential:
+    def test_exec_credential_shape(self, mocker):
+        resource, _ = _jit_resource(
+            mocker, {**_CLUSTER_CREDS,
+                     "tokenExpiresAtUtc": "2026-12-02T10:00:00Z"})
+        assert resource.exec_credential(id="cluster-1") == {
+            "kind": "ExecCredential",
+            "apiVersion": "client.authentication.k8s.io/v1beta1",
+            "spec": {"cluster": {"server": "https://eks.example",
+                                 "config": None,
+                                 "certificate-authority-data": "Y2E="},
+                     "interactive": False},
+            "status": {"token": "k8s-jit-token",
+                       "expirationTimestamp": "2026-12-02T10:00:00+00:00"}}
+
+    def test_exec_credential_without_ca_omits_it(self, mocker):
+        creds = {k: v for k, v in _CLUSTER_CREDS.items()
+                 if k != "certificateAuthorityDataBase64"}
+        resource, _ = _jit_resource(mocker, creds)
+        cluster = resource.exec_credential(id="cluster-1")["spec"]["cluster"]
+        assert "certificate-authority-data" not in cluster
+
+    def test_exec_credential_uses_backend_expiry(self, mocker):
+        resource, _ = _jit_resource(
+            mocker, {**_CLUSTER_CREDS,
+                     "tokenExpiresAtUtc": "2026-12-02T10:00:00.1234567Z"})
+        status = resource.exec_credential(id="cluster-1")["status"]
+        assert status["expirationTimestamp"] == "2026-12-02T10:00:00+00:00"
+
+    def test_exec_credential_defaults_expiry(self, mocker):
+        resource, _ = _jit_resource(mocker)
+        status = resource.exec_credential(id="cluster-1")["status"]
+        assert status["expirationTimestamp"].endswith("+00:00")
+
+    def test_exec_credential_cache_key_per_cluster(self, mocker):
+        resource, cache = _jit_resource(mocker)
+        resource.exec_credential(id="cluster-1")
+        resource.exec_credential(id="cluster-2")
+        keys = [c.args[0] for c in cache.set.call_args_list]
+        assert len(keys) == 2 and keys[0] != keys[1]
+        assert all(_WID in k for k in keys)
+
+    def test_exec_credential_serves_fresh_cache(self, mocker):
+        resource, cache = _jit_resource(mocker)
+        cached = {"status": {"expirationTimestamp":
+                             "2999-01-01T00:00:00+00:00"}}
+        cache.get.side_effect = None
+        cache.get.return_value = cached
+        assert resource.exec_credential(id="cluster-1") is cached
+        resource.find.assert_not_called()
+
+
+def _kube_resource(mocker, monkeypatch, tmp_path, creds=_CLUSTER_CREDS):
+    """A k8s_credentials resource writing to a temporary kubeconfig."""
+    path = tmp_path / "config"
+    monkeypatch.setenv("KUBECONFIG", str(path))
+    resource = _make_resource(mocker, DuploK8sCredentials)
+    resource.duplo.build_command.side_effect = (
+        lambda *a: list(a) + ["--host", "https://hd.example",
+                              "--workspace-id", _WID])
+    mocker.patch.object(resource, "find", return_value=dict(creds))
+    return resource, path
+
+
+@pytest.mark.unit
+class TestK8sUpdateKubeconfig:
+    def test_update_kubeconfig_writes_exec_entry(self, mocker, monkeypatch,
+                                                 tmp_path):
+        resource, path = _kube_resource(mocker, monkeypatch, tmp_path)
+        resource.update_kubeconfig(id="cluster-1")
+        text = path.read_text()
+        config = yaml.safe_load(text)
+        user = config["users"][0]
+        assert user["name"] == "prod-eks"
+        assert user["user"]["exec"]["command"] == "duploctl"
+        assert user["user"]["exec"]["args"][:4] == [
+            "k8s_credentials", "exec_credential", "--id", "cluster-1"]
+        assert config["clusters"][0]["cluster"] == {
+            "server": "https://eks.example",
+            "certificate-authority-data": "Y2E="}
+        assert config["contexts"][0]["context"] == {
+            "cluster": "prod-eks", "user": "prod-eks",
+            "namespace": "duplo-ai"}
+        assert config["current-context"] == "prod-eks"
+        assert "k8s-jit-token" not in text
+
+    def test_update_kubeconfig_resolves_name_to_id(self, mocker, monkeypatch,
+                                                   tmp_path):
+        resource, path = _kube_resource(mocker, monkeypatch, tmp_path)
+        mocker.patch.object(resource, "_find_in_workspace",
+                            return_value={"id": "cluster-9",
+                                          "name": "prod-eks"})
+        resource.update_kubeconfig(name="prod-eks")
+        args = yaml.safe_load(path.read_text())["users"][0]["user"][
+            "exec"]["args"]
+        assert args[2:4] == ["--id", "cluster-9"]
+
+    def test_update_kubeconfig_rerun_updates_in_place(self, mocker,
+                                                      monkeypatch, tmp_path):
+        resource, path = _kube_resource(mocker, monkeypatch, tmp_path)
+        resource.update_kubeconfig(id="cluster-1")
+        resource.update_kubeconfig(id="cluster-1")
+        config = yaml.safe_load(path.read_text())
+        assert [len(config[s]) for s in ("clusters", "users", "contexts")] \
+            == [1, 1, 1]
+
+    def test_update_kubeconfig_without_ca_skips_verify(self, mocker,
+                                                       monkeypatch, tmp_path):
+        creds = {k: v for k, v in _CLUSTER_CREDS.items()
+                 if k != "certificateAuthorityDataBase64"}
+        resource, path = _kube_resource(mocker, monkeypatch, tmp_path, creds)
+        resource.update_kubeconfig(id="cluster-1")
+        cluster = yaml.safe_load(path.read_text())["clusters"][0]["cluster"]
+        assert cluster == {"server": "https://eks.example",
+                           "insecure-skip-tls-verify": True}
+
+    def test_update_kubeconfig_keeps_existing_entries(self, mocker,
+                                                      monkeypatch, tmp_path):
+        resource, path = _kube_resource(mocker, monkeypatch, tmp_path)
+        path.write_text(yaml.safe_dump({
+            "apiVersion": "v1", "kind": "Config", "preferences": {},
+            "clusters": [{"name": "other", "cluster": {"server": "s"}}],
+            "users": [{"name": "other", "user": {}}],
+            "contexts": [{"name": "other", "context": {}}]}))
+        resource.update_kubeconfig(id="cluster-1")
+        config = yaml.safe_load(path.read_text())
+        assert [c["name"] for c in config["contexts"]] == [
+            "other", "prod-eks"]
+
+    def test_update_kubeconfig_no_save_returns_config(self, mocker,
+                                                      monkeypatch, tmp_path):
+        resource, path = _kube_resource(mocker, monkeypatch, tmp_path)
+        config = resource.update_kubeconfig(id="cluster-1", save=False)
+        assert config["current-context"] == "prod-eks"
+        assert not path.exists()

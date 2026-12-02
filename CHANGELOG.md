@@ -14,6 +14,7 @@ and implementation detail belong in the PR, not here.
 
 ### Added
 
+- `k8s_credentials update_kubeconfig` and `aws_credentials update_aws_config` wire AI HelpDesk JIT credentials into kubectl and the AWS CLI through the new `k8s_credentials exec_credential` and `aws_credentials credential_process` commands, which cache credentials until shortly before they expire
 - AI HelpDesk integration suite covers the agent and ticket lifecycle and the admin records (quota, command policy, persona, command policy mapping)
 - AI HelpDesk integration suite covers the ConfigMap and Secret lifecycle inside a long-lived namespace named by `DUPLO_HD_K8S_WORKSPACE` and `DUPLO_HD_K8S_NAMESPACE`; the tests skip when the two are unset
 - `ticket update <name> -f ticket.yaml` — changes an AI HelpDesk ticket's priority, category, origin, human owner, agent, approval setting or agent context.
