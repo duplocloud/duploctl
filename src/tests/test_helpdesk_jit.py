@@ -2,7 +2,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from duplocloud.errors import DuploExpiredCache
-from duplo_resource.helpdesk_jit import cached_credential, utc_expiry
+from duplo_resource.helpdesk_jit import (
+    cached_credential, utc_expiry, without_token)
 
 _NOW = datetime(2026, 12, 2, 10, 0, 0, tzinfo=timezone.utc)
 
@@ -91,3 +92,13 @@ class TestRefreshMargin:
         assert cached_credential(
             duplo, "k", mint, lambda c: c["exp"])["v"] == "new"
         mint.assert_called_once()
+
+
+@pytest.mark.unit
+class TestWithoutToken:
+    def test_drops_token_pair(self):
+        assert without_token(["x", "--host", "h", "--token", "t", "--admin"]) \
+            == ["x", "--host", "h", "--admin"]
+
+    def test_leaves_command_without_token(self):
+        assert without_token(["x", "--interactive"]) == ["x", "--interactive"]

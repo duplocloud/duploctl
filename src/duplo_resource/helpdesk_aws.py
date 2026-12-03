@@ -17,7 +17,8 @@ from duplocloud.commander import Command, Resource
 from duplocloud.errors import DuploError
 from duplo_resource.helpdesk import HelpdeskResource
 from duplo_resource.helpdesk_client import unwrap_data
-from duplo_resource.helpdesk_jit import cached_credential, utc_expiry
+from duplo_resource.helpdesk_jit import (
+    cached_credential, utc_expiry, without_token)
 from duplo_resource.jit import _mask_in_ci
 from duplocloud.argtype import Arg
 import duplocloud.args as args
@@ -255,7 +256,7 @@ class DuploAwsCredentials(HelpdeskResource):
     for arg, flag in _TARGET_FLAGS:
       if target[arg]:
         cmd_args.extend([flag, target[arg]])
-    cmd = self.duplo.build_command(*cmd_args)
+    cmd = without_token(self.duplo.build_command(*cmd_args))
     profile = profile or "duplo-helpdesk"
     path = os.environ.get("AWS_CONFIG_FILE", f"{Path.home()}/.aws/config")
     cp = configparser.RawConfigParser()

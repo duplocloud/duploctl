@@ -1,3 +1,4 @@
+import os
 import pytest
 import yaml
 from duplocloud.errors import (
@@ -600,6 +601,28 @@ class TestK8sUpdateKubeconfig:
             "namespace": "duplo-ai"}
         assert config["current-context"] == "prod-eks"
         assert "k8s-jit-token" not in text
+
+    def test_update_kubeconfig_omits_portal_token(self, mocker, monkeypatch,
+                                                  tmp_path):
+        resource, path = _kube_resource(mocker, monkeypatch, tmp_path)
+        resource.duplo.build_command.side_effect = (
+            lambda *a: list(a) + ["--host", "https://hd.example",
+                                  "--token", "portal-secret"])
+        resource.update_kubeconfig(id="cluster-1")
+        text = path.read_text()
+        assert "portal-secret" not in text
+        assert "--token" not in text
+
+    def test_update_kubeconfig_writes_first_kubeconfig_entry(
+            self, mocker, monkeypatch, tmp_path):
+        resource, _ = _kube_resource(mocker, monkeypatch, tmp_path)
+        first, second = tmp_path / "a.yaml", tmp_path / "b.yaml"
+        monkeypatch.setenv("KUBECONFIG", os.pathsep.join(
+            [str(first), str(second)]))
+        resource.update_kubeconfig(id="cluster-1")
+        assert yaml.safe_load(first.read_text())[
+            "current-context"] == "prod-eks"
+        assert not second.exists()
 
     def test_update_kubeconfig_resolves_name_to_id(self, mocker, monkeypatch,
                                                    tmp_path):

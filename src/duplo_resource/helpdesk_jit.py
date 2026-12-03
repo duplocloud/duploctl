@@ -7,7 +7,7 @@ here into the one format ``DuploCache.expired`` can parse.
 """
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 
 from duplocloud.errors import DuploExpiredCache
 
@@ -18,6 +18,31 @@ DEFAULT_LIFETIME_MINUTES = 5
 REFRESH_MARGIN_SECONDS = 60
 
 _FRACTION = re.compile(r"\.(\d+)")
+
+
+def without_token(cmd: List[str]) -> List[str]:
+  """Drop the ``--token`` flag and its value from a built command.
+
+  Generated kubeconfig and AWS config entries are written to disk, so
+  the portal token must not appear in them. The command reads
+  ``DUPLO_TOKEN`` from its environment when it runs instead.
+
+  Args:
+    cmd: The command from ``DuploCtl.build_command``.
+
+  Returns:
+    The same command without the token pair.
+  """
+  out = []
+  skip = False
+  for part in cmd:
+    if skip:
+      skip = False
+    elif part == "--token":
+      skip = True
+    else:
+      out.append(part)
+  return out
 
 
 def utc_expiry(value: Optional[str],

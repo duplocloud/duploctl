@@ -195,6 +195,19 @@ class TestAwsUpdateConfig:
             "--resource-group duploctl-qa --host https://hd.example")
         assert "AKIA123" not in text and "sk" not in section.values()
 
+    def test_update_aws_config_omits_portal_token(self, mocker, monkeypatch,
+                                                  tmp_path):
+        path = tmp_path / "config"
+        monkeypatch.setenv("AWS_CONFIG_FILE", str(path))
+        resource, _ = _jit_resource(mocker)
+        resource.duplo.build_command.side_effect = (
+            lambda *a: list(a) + ["--host", "https://hd.example",
+                                  "--token", "portal-secret"])
+        resource.update_aws_config(name="aws-prod")
+        text = path.read_text()
+        assert "portal-secret" not in text
+        assert "--token" not in text
+
     def test_update_aws_config_default_profile(self, mocker, monkeypatch,
                                                tmp_path):
         path = tmp_path / "config"

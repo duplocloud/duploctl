@@ -21,7 +21,8 @@ from duplocloud.errors import DuploError
 from duplo_resource.helpdesk import (
     HelpdeskResource, HelpdeskWorkspaceResource)
 from duplo_resource.helpdesk_client import unwrap_data
-from duplo_resource.helpdesk_jit import cached_credential, utc_expiry
+from duplo_resource.helpdesk_jit import (
+    cached_credential, utc_expiry, without_token)
 from duplo_resource.jit import INSTALL_HINT, _mask_in_ci
 import duplocloud.args as args
 
@@ -386,7 +387,8 @@ class DuploK8sCredentials(HelpdeskResource):
     cid = id or self._id_of(self._find_in_workspace(name, None))
     creds = self.find(id=cid)
     label = creds.get("name") or name or cid
-    path = os.environ.get("KUBECONFIG", f"{Path.home()}/.kube/config")
+    path = os.environ.get(
+        "KUBECONFIG", f"{Path.home()}/.kube/config").split(os.pathsep)[0]
     kubeconfig = self._read_kubeconfig(path)
     cluster = {"server": creds.get("apiServer")}
     if (ca := creds.get("certificateAuthorityDataBase64")):
@@ -396,8 +398,8 @@ class DuploK8sCredentials(HelpdeskResource):
     context = {"cluster": label, "user": label}
     if (ns := creds.get("defaultNamespace")):
       context["namespace"] = ns
-    cmd = self.duplo.build_command(
-        "k8s_credentials", "exec_credential", "--id", cid)
+    cmd = without_token(self.duplo.build_command(
+        "k8s_credentials", "exec_credential", "--id", cid))
     self._upsert(kubeconfig, "clusters", {"name": label, "cluster": cluster})
     self._upsert(kubeconfig, "users", {"name": label, "user": {"exec": {
       "apiVersion": "client.authentication.k8s.io/v1beta1",
