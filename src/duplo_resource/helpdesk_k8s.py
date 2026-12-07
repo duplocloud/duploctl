@@ -22,8 +22,8 @@ from duplo_resource.helpdesk import (
     HelpdeskResource, HelpdeskWorkspaceResource)
 from duplo_resource.helpdesk_client import unwrap_data
 from duplo_resource.helpdesk_jit import (
-    cached_credential, utc_expiry, without_token)
-from duplo_resource.jit import INSTALL_HINT, _mask_in_ci
+    cached_credential, utc_expiry)
+from duplo_resource.jit import INSTALL_HINT, _mask_in_ci, without_token
 import duplocloud.args as args
 
 

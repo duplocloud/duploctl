@@ -18,8 +18,8 @@ from duplocloud.errors import DuploError
 from duplo_resource.helpdesk import HelpdeskResource
 from duplo_resource.helpdesk_client import unwrap_data
 from duplo_resource.helpdesk_jit import (
-    cached_credential, utc_expiry, without_token)
-from duplo_resource.jit import _mask_in_ci
+    cached_credential, utc_expiry)
+from duplo_resource.jit import _mask_in_ci, without_token
 from duplocloud.argtype import Arg
 import duplocloud.args as args
 

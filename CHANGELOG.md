@@ -28,6 +28,8 @@ and implementation detail belong in the PR, not here.
 
 ### Fixed
 
+- `jit update_kubeconfig` and `jit update_aws_config` no longer write the portal token into `~/.kube/config` and `~/.aws/config`; the generated commands read `DUPLO_TOKEN` from the environment instead, so export it where the token used to come from the file
+- `jit update_kubeconfig` writes to the first path in a multi-path `KUBECONFIG` instead of creating a file named after the whole value
 - `service update_otherdockerconfig` copies `AgentPlatform` and `AllocationTags` to the top level, so Kubernetes services no longer fail with "Requested replicas more than the total hosts available"
 - `workspace delete`, `namespace delete` (and the other helpdesk K8s deletes), and `resource_group delete`/`deprovision` take `--force` to clear the backend's default delete protection; without it a protected record gets `--force` guidance instead of a raw backend error. `resource_group delete` on a live group now points at `deprovision` instead of clearing its protection
 - `service update_image` updates the image again on non-Kubernetes services (e.g. native Docker), fails when the backend accepts an update but returns a different image, and rejects sidecar/init updates off Kubernetes
