@@ -359,8 +359,9 @@ class DuploK8sCredentials(HelpdeskResource):
                         save: bool = True) -> dict:
     """Add a helpdesk cluster to the kubeconfig.
 
-    Writes a cluster, a user and a context, and makes the context
-    current. The user runs ``duploctl k8s_credentials exec_credential``
+    Writes a cluster, a user and a context named
+    ``<workspace>-<cluster>``, and makes the context current. The user
+    runs ``duploctl k8s_credentials exec_credential``
     as a kubectl exec plugin, so kubectl refreshes the token itself
     and no token is written to the file. The command inherits the
     ``--host``, workspace, ``--admin`` and ``--interactive`` flags
@@ -386,7 +387,8 @@ class DuploK8sCredentials(HelpdeskResource):
     """
     cid = id or self._id_of(self._find_in_workspace(name, None))
     creds = self.find(id=cid)
-    label = creds.get("name") or name or cid
+    workspace = self.workspace.get("name") or self.workspace_id
+    label = f"{workspace}-{creds.get('name') or name or cid}"
     path = os.environ.get(
         "KUBECONFIG", f"{Path.home()}/.kube/config").split(os.pathsep)[0]
     kubeconfig = self._read_kubeconfig(path)
