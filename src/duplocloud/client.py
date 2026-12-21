@@ -26,6 +26,7 @@ def strip_waf_on_redirect(r: requests.Response, *args, **kwargs) -> requests.Res
   leaves the host but keeps custom headers, so X-Duplo-Waf would follow a
   302 to S3 or an SSO page. requests copies the next hop's headers from
   r.request, so removing the header here keeps it off every later hop.
+  A redirect to another host or port, or from https to http, drops it.
 
   Args:
     r: The response, possibly a redirect.
@@ -37,9 +38,16 @@ def strip_waf_on_redirect(r: requests.Response, *args, **kwargs) -> requests.Res
     old = urlparse(r.url)
     new = urlparse(urljoin(r.url, r.headers["location"]))
     downgraded = old.scheme == "https" and new.scheme != "https"
-    if new.hostname != old.hostname or downgraded:
+    if _origin(new) != _origin(old) or downgraded:
       r.request.headers.pop("X-Duplo-Waf", None)
   return r
+
+
+def _origin(url) -> tuple:
+  """The host and port a parsed URL points at, with the scheme's default
+  port filled in so https://portal and https://portal:443 compare equal."""
+  default = {"https": 443, "http": 80}.get(url.scheme)
+  return (url.hostname, url.port or default)
 
 
 class _NullCache(dict):

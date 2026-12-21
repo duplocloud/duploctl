@@ -20,6 +20,8 @@ except ImportError:
   ValidationError = None
 
 T = TypeVar("T")
+# CI providers the DuploCloud wrappers send as X-Duplo-CI
+KNOWN_CI = ("github", "bitbucket", "circleci", "gitlab")
 
 class DuploCtl():
   """Duplo Ctl
@@ -154,6 +156,10 @@ class DuploCtl():
     self.validate = validate
     self.auth_cooldown = auth_cooldown
     self.ci = self._blank_to_none(ci, lower=True)
+    if self.ci and self.ci not in KNOWN_CI:
+      # still sent as given; the log helps spot values WAF stats split out
+      self.logger.debug(
+        f"DUPLO_CI '{self.ci}' is not one of {', '.join(KNOWN_CI)}")
     # private so the secret never shows up in a casual attribute dump
     self._waf = self._blank_to_none(waf)
     self._clients = {}

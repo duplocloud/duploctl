@@ -1,4 +1,5 @@
 import threading
+from types import SimpleNamespace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -237,3 +238,49 @@ def test_non_latin1_waf_raises_without_echo():
     d.request_headers()
   assert "DUPLO_WAF" in str(e.value)
   assert "zzsec" not in str(e.value)
+
+
+@pytest.mark.unit
+def test_waf_header_dropped_on_same_host_other_port_redirect(http_pair):
+  a, b = http_pair
+  a.redirect_to = f"http://127.0.0.1:{b.server_port}/done"
+  _get_with_guard(f"http://127.0.0.1:{a.server_port}/go")
+  assert "X-Duplo-Waf" not in b.seen[0]
+  assert b.seen[0]["X-Duplo-CI"] == "github"
+
+
+class _FakeRedirect:
+  """Just enough of a requests.Response for strip_waf_on_redirect."""
+  is_redirect = True
+
+  def __init__(self, url, location):
+    self.url = url
+    self.headers = {"location": location}
+    self.request = SimpleNamespace(headers={"X-Duplo-Waf": "w"})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("url,location", [
+  ("https://portal.example.com/a", "https://portal.example.com:443/b"),
+  ("https://portal.example.com:443/a", "/b"),
+  ("http://portal.example.com/a", "http://portal.example.com:80/b"),
+])
+def test_waf_header_kept_when_port_is_only_the_scheme_default(url, location):
+  r = _FakeRedirect(url, location)
+  strip_waf_on_redirect(r)
+  assert r.request.headers["X-Duplo-Waf"] == "w"
+
+
+@pytest.mark.unit
+def test_unknown_ci_value_logs_debug(mocker):
+  debug = mocker.patch("logging.Logger.debug")
+  DuploCtl(host=host, token="t", ci="GitHub-Actions")
+  msgs = [c.args[0] for c in debug.call_args_list]
+  assert any("github-actions" in m and "github" in m for m in msgs)
+
+
+@pytest.mark.unit
+def test_known_ci_value_logs_nothing(mocker):
+  debug = mocker.patch("logging.Logger.debug")
+  DuploCtl(host=host, token="t", ci="CircleCI")
+  assert not any("DUPLO_CI" in str(c.args[0]) for c in debug.call_args_list)
