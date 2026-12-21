@@ -1,6 +1,6 @@
 import requests
 from cachetools import cachedmethod, TTLCache
-from duplocloud.client import _NullCache
+from duplocloud.client import _NullCache, strip_waf_on_redirect
 from duplocloud.commander import Client
 from duplocloud.errors import DuploError, DuploNotFound, DuploConnectionError
 
@@ -209,6 +209,7 @@ class DuploHelpdeskClient():
         url=f"{self.duplo.host}/{self.base_path}/{path}",
         headers=headers,
         timeout=self.duplo.timeout,
+        hooks={"response": strip_waf_on_redirect},
         **kwargs,
       )
     except requests.exceptions.Timeout as e:
@@ -221,6 +222,7 @@ class DuploHelpdeskClient():
 
   def _headers(self) -> dict:
     return {
+      **self.duplo.request_headers(),
       'Content-Type': 'application/json',
       'Authorization': f"Bearer {self._api.token}"
     }
