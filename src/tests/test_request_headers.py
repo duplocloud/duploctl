@@ -1,5 +1,10 @@
-import pytest
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import pytest
+import requests
+
+from duplocloud.client import strip_waf_on_redirect
 from duplocloud.controller import DuploCtl
 from duplocloud.errors import DuploError
 from duplo_resource.argo_client import DuploArgoClient
@@ -143,3 +148,92 @@ def test_no_ci_no_waf_only_user_agent_added(mocker):
   assert headers["User-Agent"].startswith("duploctl/")
   assert "X-Duplo-CI" not in headers
   assert "X-Duplo-Waf" not in headers
+
+
+class _Recorder(BaseHTTPRequestHandler):
+  """Redirects /go to the target in the server's `redirect_to`, records headers."""
+  def do_GET(self):
+    self.server.seen.append(dict(self.headers))
+    if self.path == "/go":
+      self.send_response(302)
+      self.send_header("Location", self.server.redirect_to)
+      self.end_headers()
+    else:
+      self.send_response(200)
+      self.end_headers()
+      self.wfile.write(b"{}")
+
+  def log_message(self, *args):
+    pass
+
+
+@pytest.fixture
+def http_pair():
+  servers = []
+  for _ in range(2):
+    s = HTTPServer(("127.0.0.1", 0), _Recorder)
+    s.seen = []
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    servers.append(s)
+  yield servers
+  for s in servers:
+    s.shutdown()
+
+
+def _get_with_guard(url):
+  return requests.get(
+    url, timeout=5, hooks={"response": strip_waf_on_redirect},
+    headers={"X-Duplo-Waf": "w", "X-Duplo-CI": "github"})
+
+
+@pytest.mark.unit
+def test_waf_header_dropped_on_cross_host_redirect(http_pair):
+  a, b = http_pair
+  # 127.0.0.1 -> localhost is a different host, like a portal 302 to S3
+  a.redirect_to = f"http://localhost:{b.server_port}/done"
+  _get_with_guard(f"http://127.0.0.1:{a.server_port}/go")
+  assert a.seen[0]["X-Duplo-Waf"] == "w"
+  assert "X-Duplo-Waf" not in b.seen[0]
+  assert b.seen[0]["X-Duplo-CI"] == "github"
+
+
+@pytest.mark.unit
+def test_waf_header_kept_on_same_host_redirect(http_pair):
+  a, _ = http_pair
+  a.redirect_to = f"http://127.0.0.1:{a.server_port}/done"
+  _get_with_guard(f"http://127.0.0.1:{a.server_port}/go")
+  assert a.seen[1]["X-Duplo-Waf"] == "w"
+
+
+@pytest.mark.unit
+def test_all_clients_install_redirect_guard(mocker):
+  duplo = DuploCtl(host=host, token="t", waf="w")
+  calls = []
+  for path, call in (
+    ("duplocloud.client.requests.request",
+     lambda: duplo.load_client("duplo").get("x")),
+    ("duplo_resource.helpdesk_client.requests.request",
+     lambda: DuploHelpdeskClient(duplo).get("x")),
+  ):
+    request = mocker.patch(path, return_value=_ok_response(mocker))
+    call()
+    calls.append(request.call_args.kwargs)
+  argo_request = mocker.patch(
+    "duplo_resource.argo_client.requests.request",
+    return_value=_ok_response(mocker))
+  argo = DuploArgoClient(duplo)
+  mocker.patch.object(
+    argo, "_get_auth", return_value={"Token": "a", "TenantId": "tid"})
+  argo._request("GET", "workflows/ns", "tenant-1")
+  calls.append(argo_request.call_args.kwargs)
+  for kwargs in calls:
+    assert kwargs["hooks"] == {"response": strip_waf_on_redirect}
+
+
+@pytest.mark.unit
+def test_non_latin1_waf_raises_without_echo():
+  d = DuploCtl(host=host, waf="zzsec\u2713ret")
+  with pytest.raises(DuploError) as e:
+    d.request_headers()
+  assert "DUPLO_WAF" in str(e.value)
+  assert "zzsec" not in str(e.value)

@@ -1,5 +1,6 @@
 import sys
 import requests
+from urllib.parse import urljoin, urlparse
 from cachetools import cachedmethod, TTLCache
 from duplocloud.commander import Client
 from duplocloud.errors import DuploError, DuploExpiredCache, DuploNotFound, DuploConnectionError
@@ -16,6 +17,29 @@ from duplocloud.authcooldown import (
 HEADLESS_TIMEOUT = 300
 """How long to wait for a headless callback. Longer than the browser flow
 because the user has to carry the url over to another machine first."""
+
+
+def strip_waf_on_redirect(r: requests.Response, *args, **kwargs) -> requests.Response:
+  """Keep the WAF secret on the DuploCloud host.
+
+  A requests response hook. requests drops Authorization when a redirect
+  leaves the host but keeps custom headers, so X-Duplo-Waf would follow a
+  302 to S3 or an SSO page. requests copies the next hop's headers from
+  r.request, so removing the header here keeps it off every later hop.
+
+  Args:
+    r: The response, possibly a redirect.
+
+  Returns:
+    The same response.
+  """
+  if r.is_redirect:
+    old = urlparse(r.url)
+    new = urlparse(urljoin(r.url, r.headers["location"]))
+    downgraded = old.scheme == "https" and new.scheme != "https"
+    if new.hostname != old.hostname or downgraded:
+      r.request.headers.pop("X-Duplo-Waf", None)
+  return r
 
 
 class _NullCache(dict):
@@ -306,6 +330,7 @@ class DuploAPI():
         url=f"{self.duplo.host}/{path}",
         headers=headers,
         timeout=self.duplo.timeout,
+        hooks={"response": strip_waf_on_redirect},
         **kwargs,
       )
     except requests.exceptions.Timeout as e:

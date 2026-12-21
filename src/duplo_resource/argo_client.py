@@ -2,7 +2,7 @@ import requests
 from cachetools import cachedmethod, TTLCache
 from urllib.parse import unquote, quote
 from duplocloud.commander import Client
-from duplocloud.client import _NullCache
+from duplocloud.client import _NullCache, strip_waf_on_redirect
 from duplocloud.controller import DuploCtl
 from duplocloud.errors import DuploError, DuploConnectionError
 
@@ -83,6 +83,7 @@ class DuploArgoClient():
         url=url,
         headers=self._headers(auth),
         timeout=self.duplo.timeout,
+        hooks={"response": strip_waf_on_redirect},
         **kwargs,
       )
     except requests.exceptions.Timeout as e:

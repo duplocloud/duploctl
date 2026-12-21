@@ -682,9 +682,10 @@ Available Resources:
     ):
       if value is None:
         continue
-      if any(ord(c) < 32 or ord(c) == 127 for c in value):
+      if any(ord(c) < 32 or ord(c) == 127 or ord(c) > 255 for c in value):
         raise DuploError(
-          f"{env} contains control characters and cannot be sent as a header")
+          f"{env} contains control or non-latin-1 characters and cannot be "
+          "sent as a header")
       headers[name] = value
     return headers
 
