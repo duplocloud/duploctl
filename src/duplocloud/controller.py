@@ -66,7 +66,9 @@ class DuploCtl():
                wait: args.WAIT=False,
                wait_timeout: args.WAIT_TIMEOUT=None,
                validate: args.VALIDATE=False,
-               auth_cooldown: args.AUTH_COOLDOWN=None):
+               auth_cooldown: args.AUTH_COOLDOWN=None,
+               ci: args.CI=None,
+               waf: args.WAF=None):
     """DuploCtl Constructor
 
     Creates an instance of a duplocloud client configured for a certain portal. All of the arguments are optional and can be set in the environment or in the config file. The types of each of the arguments are annotated types that are used by argparse to create the command line arguments.
@@ -94,6 +96,8 @@ class DuploCtl():
       output: The output format for the client.
       loglevel: The log level for the client.
       auth_cooldown: The auth cooldown setting.
+      ci: The CI provider name sent as the X-Duplo-CI header.
+      waf: The secret sent as the X-Duplo-Waf header.
 
     Returns:
       duplo (DuploCtl): An instance of a DuploCtl.
@@ -149,6 +153,9 @@ class DuploCtl():
     self.wait_timeout = wait_timeout
     self.validate = validate
     self.auth_cooldown = auth_cooldown
+    self.ci = self._blank_to_none(ci, lower=True)
+    # private so the secret never shows up in a casual attribute dump
+    self._waf = self._blank_to_none(waf)
     self._clients = {}
 
   @staticmethod
@@ -652,6 +659,44 @@ Available Resources:
       cmd.append("--token")
       cmd.append(self._token)
     return cmd
+
+  def request_headers(self) -> dict:
+    """Request Headers
+
+    The identifying headers every DuploCloud request carries. The
+    User-Agent is always set. X-Duplo-CI and X-Duplo-Waf are only set
+    when the ci or waf settings have a value. Each HTTP client merges
+    these under its own auth headers.
+
+    Returns:
+      headers: The header names and values to send.
+
+    Raises:
+      DuploError: If a value contains control characters. The message
+        names the setting but never the value.
+    """
+    headers = {"User-Agent": f"duploctl/{VERSION}"}
+    for name, env, value in (
+      ("X-Duplo-CI", "DUPLO_CI", self.ci),
+      ("X-Duplo-Waf", "DUPLO_WAF", self._waf),
+    ):
+      if value is None:
+        continue
+      if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise DuploError(
+          f"{env} contains control characters and cannot be sent as a header")
+      headers[name] = value
+    return headers
+
+  @staticmethod
+  def _blank_to_none(value: str, lower: bool = False) -> str:
+    """Strip a setting, treating an empty or blank value as unset."""
+    if value is None:
+      return None
+    value = value.strip()
+    if not value:
+      return None
+    return value.lower() if lower else value
 
   def _sanitize_host(self, host: str) -> str:
     """Sanitize Host

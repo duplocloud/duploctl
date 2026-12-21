@@ -171,6 +171,22 @@ BROWSER = Arg("web-browser","--browser",
 This is the browser of choice to use for interactive login. This is simply using the python [webbrowser](https://docs.python.org/3/library/webbrowser.html) module to open the browser. If you don't have a browser installed, you can use `w3m` or `lynx` for a text based browser.
 """
 
+CI = Arg("ci", "--ci",
+          help='The CI provider running duploctl, sent as the X-Duplo-CI header.',
+          env='DUPLO_CI')
+"""CI Provider
+
+Names the CI provider running duploctl. When set, every request to DuploCloud carries an `X-Duplo-CI` header with this value, lowercased. The official DuploCloud CI integrations set this for you: `github` (GitHub Actions), `bitbucket` (Bitbucket pipe), `circleci` (CircleCI orb) and `gitlab` (GitLab CI templates). When unset, no header is sent.
+"""
+
+WAF = Arg("waf", "--waf",
+          help='A secret sent as the X-Duplo-Waf header for the DuploCloud WAF.',
+          env='DUPLO_WAF')
+"""WAF Secret
+
+An optional per-customer secret sent as the `X-Duplo-Waf` header on every request to DuploCloud, so the portal's WAF can allow your pipelines through. Keep it in your pipeline's secret store (GitHub secrets, Bitbucket secured variables, CircleCI contexts, GitLab masked variables) and set up the WAF value with DuploCloud. The value is never logged. When unset, no header is sent.
+"""
+
 OUTPUT = Arg("output", "-o",
               help='The output format',
               default='json',
