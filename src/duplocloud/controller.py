@@ -104,7 +104,8 @@ class DuploCtl():
       token = None
     # a callback port is only meaningful for a headless login and headless
     # login is a flavor of interactive login, so each one implies the next
-    if headless_port:
+    headless_port = self._headless_port(headless_port)
+    if headless_port is not None:
       headless = True
     if headless:
       interactive = True
@@ -134,7 +135,7 @@ class DuploCtl():
     self.version = version
     self.interactive = interactive
     self.headless = headless
-    self.headless_port = self._headless_port(headless_port)
+    self.headless_port = headless_port
     self.headless_bind = headless_bind or HEADLESS_CALLBACK_BIND
     self.nocache = nocache
     self.browser = browser
@@ -390,13 +391,19 @@ Available Resources:
       The port as an int, or None when no port was given.
 
     Raises:
-      DuploInvalidError: If the value is not a number.
+      DuploInvalidError: If the value is not a number from 1 to 65535.
     """
+    if value is None or value == "":
+      return None
     try:
-      return int(value) if value else None
+      port = int(value)
     except (TypeError, ValueError) as e:
       raise DuploInvalidError(
         f"Invalid headless port '{value}', must be a number") from e
+    if not 1 <= port <= 65535:
+      raise DuploInvalidError(
+        f"Invalid headless port '{value}', must be between 1 and 65535")
+    return port
 
   def use_context(self, name: str = None) -> None:
     """Use Context
@@ -419,9 +426,10 @@ Available Resources:
     self._token = ctx.get("token", None)
     self._tenant = ctx.get("tenant", self._tenant)
     self._workspace = ctx.get("workspace", self._workspace)
-    self.headless = ctx.get("headless", self.headless)
     self.headless_port = self._headless_port(
       ctx.get("headless_port", self.headless_port))
+    self.headless = (ctx.get("headless", self.headless)
+                     or self.headless_port is not None)
     self.headless_bind = ctx.get("headless_bind", self.headless_bind)
     self.interactive = ctx.get("interactive", False) or self.headless
     self.isadmin = ctx.get("admin", False)
@@ -629,10 +637,10 @@ Available Resources:
       # same browserless login settings this command was given
       if self.headless:
         cmd.append("--headless")
-      if self.headless_port:
+      if self.headless_port is not None:
         cmd.append("--headless-port")
         cmd.append(str(self.headless_port))
-      if self.headless_port and self.headless_bind != HEADLESS_CALLBACK_BIND:
+      if self.headless_port is not None and self.headless_bind != HEADLESS_CALLBACK_BIND:
         cmd.append("--headless-bind")
         cmd.append(self.headless_bind)
       if self.nocache:

@@ -9,6 +9,26 @@ import json
 import os
 from .errors import DuploError
 
+def env_flag(name: str, value: str) -> bool:
+  """Read a boolean flag out of an environment variable.
+
+  Args:
+    name: The variable, for the error.
+    value: Its value.
+
+  Returns:
+    True for true or 1, False for false, 0 or empty, case ignored.
+
+  Raises:
+    DuploError: For any other value.
+  """
+  v = value.strip().lower()
+  if v in ("true", "1"):
+    return True
+  if v in ("false", "0", ""):
+    return False
+  raise DuploError(f"Invalid value '{value}' for {name}: use true or false", 400)
+
 class Arg(NewType):
   """Duplo ArgType
   
@@ -88,10 +108,13 @@ class Arg(NewType):
   
   @property
   def default(self):
-    if self.env:
-      return os.getenv(self.env, self.__default)
-    else:
+    if not self.env:
       return self.__default
+    value = os.getenv(self.env, self.__default)
+    if (self.attributes.get("action") in ("store_true", "store_false")
+        and isinstance(value, str)):
+      return env_flag(self.env, value)
+    return value
   
   @property 
   def type_name(self):

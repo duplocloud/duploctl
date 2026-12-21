@@ -179,11 +179,13 @@ class DuploAPI():
       DuploError: If no token is received.
     """
     isadmin = "true" if self.duplo.isadmin else "false"
-    port = self.duplo.headless_port or HEADLESS_CALLBACK_PORT
+    port = HEADLESS_CALLBACK_PORT
+    if self.duplo.headless_port is not None:
+      port = self.duplo.headless_port
     page = (f"app/user/verify-token?localAppName=duploctl&localPort={port}"
             f"&isAdmin={isadmin}&redirect=true")
     url = f"{self.duplo.host}/{page}"
-    if self.duplo.headless_port:
+    if self.duplo.headless_port is not None:
       return self._relayed_token(url, port)
     return self._pasted_token(url, port)
 
@@ -222,6 +224,7 @@ class DuploAPI():
       try:
         return server.serve_token()
       except KeyboardInterrupt as e:
+        server.timeout = 0  # wait_for_token is non-daemon and holds the exit until the timeout
         server.shutdown()
         raise DuploError("Headless login cancelled", 403) from e
 

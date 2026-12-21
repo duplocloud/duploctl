@@ -8,6 +8,7 @@ duploctl listens on a forwarded port for the callback.
 import pytest
 from unittest.mock import MagicMock
 
+from duplocloud import args
 from duplocloud.controller import DuploCtl
 from duplocloud.errors import DuploError, DuploExpiredCache, DuploInvalidError
 from duplocloud.server import (
@@ -103,6 +104,37 @@ class TestHeadlessFlags:
   def test_invalid_headless_port_raises(self):
     with pytest.raises(DuploInvalidError):
       DuploCtl(host=HOST, headless_port="notaport")
+
+  @pytest.mark.parametrize("port", [0, -1, 65536, "0", "70000"])
+  def test_port_outside_the_tcp_range_raises(self, port):
+    with pytest.raises(DuploInvalidError) as e:
+      DuploCtl(host=HOST, headless_port=port)
+    assert "1 and 65535" in str(e.value)
+
+  def test_empty_env_port_is_unset(self):
+    """An exported but empty DUPLO_HEADLESS_PORT arrives as an empty string."""
+    c = DuploCtl(host=HOST, headless_port="")
+    assert c.headless_port is None
+    assert c.headless is False
+
+  @pytest.mark.parametrize("value,expected", [
+    ("false", False), ("FALSE", False), ("0", False), ("", False),
+    ("true", True), ("True", True), ("1", True),
+  ])
+  def test_env_flag_is_read_as_a_boolean(self, monkeypatch, value, expected):
+    """A store_true flag's default comes from the environment as a string."""
+    monkeypatch.setenv("DUPLO_HEADLESS", value)
+    assert args.HEADLESS.default is expected
+
+  def test_env_flag_rejects_other_values(self, monkeypatch):
+    monkeypatch.setenv("DUPLO_HEADLESS", "maybe")
+    with pytest.raises(DuploError) as e:
+      args.HEADLESS.default
+    assert "DUPLO_HEADLESS" in str(e.value)
+
+  def test_env_flag_unset_keeps_the_default(self, monkeypatch):
+    monkeypatch.delenv("DUPLO_HEADLESS", raising=False)
+    assert args.HEADLESS.default is None
 
   def test_defaults_are_off(self):
     c = DuploCtl(host=HOST, token=TOKEN)
@@ -249,6 +281,24 @@ class TestHeadlessToken:
 
     assert ctor.call_args.kwargs["bind"] == "0.0.0.0"
 
+  def test_relayed_token_cancelled_stops_waiting(self, mocker):
+    """Ctrl-C must not leave the non-daemon wait thread running to the timeout."""
+    c = DuploCtl(host=HOST, headless_port=4444)
+    api = _get_api(c)
+    mock_server = MagicMock()
+    mock_server.timeout = 300
+    mock_server.serve_token.side_effect = KeyboardInterrupt
+    mock_server.__enter__ = MagicMock(return_value=mock_server)
+    mock_server.__exit__ = MagicMock(return_value=False)
+    mocker.patch("duplocloud.client.TokenServer", return_value=mock_server)
+
+    with pytest.raises(DuploError) as e:
+      api._relayed_token("https://portal/login", 4444)
+
+    assert e.value.code == 403
+    assert mock_server.timeout == 0
+    mock_server.shutdown.assert_called_once()
+
   def test_relayed_token_port_in_use(self, mocker):
     c = DuploCtl(host=HOST, headless_port=4444)
     api = _get_api(c)
@@ -316,6 +366,27 @@ class TestHeadlessContextKeys:
     # a port out of the config file is a string and must still land as an int
     assert c.headless_port == 56789
     assert c.headless_bind == "0.0.0.0"
+
+  def test_context_port_alone_turns_headless_on(self, mocker):
+    """A context with only headless_port must behave like --headless-port."""
+    c = DuploCtl(host=HOST)
+    mocker.patch.object(
+      DuploCtl, "context",
+      new_callable=mocker.PropertyMock,
+      return_value={"host": HOST, "headless_port": "56789"})
+    c.use_context("ctx")
+    assert c.headless_port == 56789
+    assert c.headless is True
+    assert c.interactive is True
+
+  def test_context_port_outside_the_tcp_range_raises(self, mocker):
+    c = DuploCtl(host=HOST)
+    mocker.patch.object(
+      DuploCtl, "context",
+      new_callable=mocker.PropertyMock,
+      return_value={"host": HOST, "headless_port": "0"})
+    with pytest.raises(DuploInvalidError):
+      c.use_context("ctx")
 
   def test_invalid_context_port_raises(self, mocker):
     c = DuploCtl(host=HOST)
