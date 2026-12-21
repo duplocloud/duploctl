@@ -18,6 +18,31 @@ https://cli.duplocloud.com/Jit/
 """
 
 
+def without_token(cmd: list[str]) -> list[str]:
+  """Drop the ``--token`` flag and its value from a built command.
+
+  Generated kubeconfig and AWS config entries are written to disk, so
+  the portal token must not appear in them. The command reads
+  ``DUPLO_TOKEN`` from its environment when it runs instead.
+
+  Args:
+    cmd: The command from ``DuploCtl.build_command``.
+
+  Returns:
+    The same command without the token pair.
+  """
+  out = []
+  skip = False
+  for part in cmd:
+    if skip:
+      skip = False
+    elif part == "--token":
+      skip = True
+    else:
+      out.append(part)
+  return out
+
+
 def _mask_in_ci(values):
   """Register ::add-mask:: workflow commands so CI runners scrub secrets from logs.
 
@@ -269,7 +294,7 @@ class DuploJit(DuploResource):
     cp.read(config)
     name = name or "duplo"
     prf = f'profile {name}'
-    cmd = self.duplo.build_command("duploctl", "jit", "aws")
+    cmd = without_token(self.duplo.build_command("duploctl", "jit", "aws"))
     is_new_profile = not cp.has_section(prf)
     if is_new_profile:
       cp.add_section(prf)
@@ -398,7 +423,8 @@ class DuploJit(DuploResource):
       msg: The message that the kubeconfig was updated. Unless save is False, then the kubeconfig is returned.
     """
     # first get the kubeconfig file and parse it
-    kubeconfig_path = os.environ.get("KUBECONFIG", f"{Path.home()}/.kube/config")
+    kubeconfig_path = os.environ.get(
+      "KUBECONFIG", f"{Path.home()}/.kube/config").split(os.pathsep)[0]
     kubeconfig = (yaml.safe_load(open(kubeconfig_path, "r"))
                   if os.path.exists(kubeconfig_path)
                   else self.__empty_kubeconfig())
@@ -509,7 +535,7 @@ class DuploJit(DuploResource):
 
   def __user_config(self, ctx):
     """Build a kubeconfig user object"""
-    cmd = self.duplo.build_command(*ctx["ARGS"])
+    cmd = without_token(self.duplo.build_command(*ctx["ARGS"]))
     return {
       "name": ctx["Name"],
       "user": {
