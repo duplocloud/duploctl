@@ -568,11 +568,16 @@ class TestK8sExecCredential:
         resource.find.assert_not_called()
 
 
-def _kube_resource(mocker, monkeypatch, tmp_path, creds=_CLUSTER_CREDS):
+def _kube_resource(mocker, monkeypatch, tmp_path, creds=_CLUSTER_CREDS,
+                   workspace="ai-dev"):
     """A k8s_credentials resource writing to a temporary kubeconfig."""
     path = tmp_path / "config"
     monkeypatch.setenv("KUBECONFIG", str(path))
     resource = _make_resource(mocker, DuploK8sCredentials)
+    mocker.patch.object(type(resource), "workspace",
+                        mocker.PropertyMock(return_value={
+                            "id": _WID, "name": workspace}),
+                        create=True)
     resource.duplo.build_command.side_effect = (
         lambda *a: list(a) + ["--host", "https://hd.example",
                               "--workspace-id", _WID])
@@ -589,7 +594,7 @@ class TestK8sUpdateKubeconfig:
         text = path.read_text()
         config = yaml.safe_load(text)
         user = config["users"][0]
-        assert user["name"] == "prod-eks"
+        assert user["name"] == "ai-dev-prod-eks"
         assert user["user"]["exec"]["command"] == "duploctl"
         assert user["user"]["exec"]["args"][:4] == [
             "k8s_credentials", "exec_credential", "--id", "cluster-1"]
@@ -597,9 +602,9 @@ class TestK8sUpdateKubeconfig:
             "server": "https://eks.example",
             "certificate-authority-data": "Y2E="}
         assert config["contexts"][0]["context"] == {
-            "cluster": "prod-eks", "user": "prod-eks",
+            "cluster": "ai-dev-prod-eks", "user": "ai-dev-prod-eks",
             "namespace": "duplo-ai"}
-        assert config["current-context"] == "prod-eks"
+        assert config["current-context"] == "ai-dev-prod-eks"
         assert "k8s-jit-token" not in text
 
     def test_update_kubeconfig_omits_portal_token(self, mocker, monkeypatch,
@@ -621,7 +626,7 @@ class TestK8sUpdateKubeconfig:
             [str(first), str(second)]))
         resource.update_kubeconfig(id="cluster-1")
         assert yaml.safe_load(first.read_text())[
-            "current-context"] == "prod-eks"
+            "current-context"] == "ai-dev-prod-eks"
         assert not second.exists()
 
     def test_update_kubeconfig_resolves_name_to_id(self, mocker, monkeypatch,
@@ -644,6 +649,18 @@ class TestK8sUpdateKubeconfig:
         assert [len(config[s]) for s in ("clusters", "users", "contexts")] \
             == [1, 1, 1]
 
+    def test_update_kubeconfig_keeps_same_cluster_name_per_workspace(
+            self, mocker, monkeypatch, tmp_path):
+        resource, path = _kube_resource(mocker, monkeypatch, tmp_path)
+        resource.update_kubeconfig(id="cluster-1")
+        other, _ = _kube_resource(mocker, monkeypatch, tmp_path,
+                                  workspace="ai-prod")
+        other.update_kubeconfig(id="cluster-2")
+        config = yaml.safe_load(path.read_text())
+        for section in ("clusters", "users", "contexts"):
+            assert [e["name"] for e in config[section]] == [
+                "ai-dev-prod-eks", "ai-prod-prod-eks"]
+
     def test_update_kubeconfig_without_ca_skips_verify(self, mocker,
                                                        monkeypatch, tmp_path):
         creds = {k: v for k, v in _CLUSTER_CREDS.items()
@@ -665,11 +682,11 @@ class TestK8sUpdateKubeconfig:
         resource.update_kubeconfig(id="cluster-1")
         config = yaml.safe_load(path.read_text())
         assert [c["name"] for c in config["contexts"]] == [
-            "other", "prod-eks"]
+            "other", "ai-dev-prod-eks"]
 
     def test_update_kubeconfig_no_save_returns_config(self, mocker,
                                                       monkeypatch, tmp_path):
         resource, path = _kube_resource(mocker, monkeypatch, tmp_path)
         config = resource.update_kubeconfig(id="cluster-1", save=False)
-        assert config["current-context"] == "prod-eks"
+        assert config["current-context"] == "ai-dev-prod-eks"
         assert not path.exists()
