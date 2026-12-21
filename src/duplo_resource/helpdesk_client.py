@@ -221,6 +221,7 @@ class DuploHelpdeskClient():
 
   def _headers(self) -> dict:
     return {
+      **self.duplo.request_headers(),
       'Content-Type': 'application/json',
       'Authorization': f"Bearer {self._api.token}"
     }

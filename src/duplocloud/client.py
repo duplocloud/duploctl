@@ -376,6 +376,7 @@ class DuploAPI():
   def _headers(self) -> dict:
     t = self.token
     return {
+      **self.duplo.request_headers(),
       'Content-Type': 'application/json',
       'Authorization': f"Bearer {t}"
     }

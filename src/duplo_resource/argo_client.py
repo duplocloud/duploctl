@@ -61,6 +61,7 @@ class DuploArgoClient():
 
   def _headers(self, auth: dict) -> dict:
     return {
+      **self.duplo.request_headers(),
       "Content-Type": "application/json",
       "Authorization": f"Bearer {auth['Token']}",
       "duplotoken": self.duplo.token,

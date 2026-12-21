@@ -2,6 +2,8 @@ import pytest
 
 from duplocloud.controller import DuploCtl
 from duplocloud.errors import DuploError
+from duplo_resource.argo_client import DuploArgoClient
+from duplo_resource.helpdesk_client import DuploHelpdeskClient
 
 host = "https://example.duplocloud.net"
 
@@ -75,3 +77,69 @@ def test_flags_override_env(monkeypatch):
   h = d.request_headers()
   assert h["X-Duplo-CI"] == "gitlab"
   assert h["X-Duplo-Waf"] == "y"
+
+
+def _ok_response(mocker):
+  response = mocker.MagicMock()
+  response.status_code = 200
+  response.text = "{}"
+  return response
+
+
+def _assert_duplo_headers(headers: dict):
+  assert headers["User-Agent"].startswith("duploctl/")
+  assert headers["X-Duplo-CI"] == "github"
+  assert headers["X-Duplo-Waf"] == "w"
+
+
+@pytest.mark.unit
+def test_portal_client_sends_duplo_headers(mocker):
+  request = mocker.patch(
+    "duplocloud.client.requests.request",
+    return_value=_ok_response(mocker))
+  duplo = DuploCtl(host=host, token="t", ci="github", waf="w")
+  duplo.load_client("duplo").get("x")
+  headers = request.call_args.kwargs["headers"]
+  _assert_duplo_headers(headers)
+  assert headers["Authorization"] == "Bearer t"
+
+
+@pytest.mark.unit
+def test_argo_request_sends_duplo_headers(mocker):
+  request = mocker.patch(
+    "duplo_resource.argo_client.requests.request",
+    return_value=_ok_response(mocker))
+  duplo = DuploCtl(host=host, token="t", ci="github", waf="w")
+  argo = DuploArgoClient(duplo)
+  mocker.patch.object(
+    argo, "_get_auth", return_value={"Token": "a", "TenantId": "tid"})
+  argo._request("GET", "workflows/ns", "tenant-1")
+  headers = request.call_args.kwargs["headers"]
+  _assert_duplo_headers(headers)
+  assert headers["Authorization"] == "Bearer a"
+
+
+@pytest.mark.unit
+def test_helpdesk_post_keeps_caller_headers_and_adds_duplo_headers(mocker):
+  request = mocker.patch(
+    "duplo_resource.helpdesk_client.requests.request",
+    return_value=_ok_response(mocker))
+  duplo = DuploCtl(host=host, token="t", ci="github", waf="w")
+  hd = DuploHelpdeskClient(duplo)
+  hd.post("tickets/x", {"a": 1}, headers={"Accept": "text/event-stream"})
+  headers = request.call_args.kwargs["headers"]
+  _assert_duplo_headers(headers)
+  assert headers["Accept"] == "text/event-stream"
+  assert headers["Authorization"] == "Bearer t"
+
+
+@pytest.mark.unit
+def test_no_ci_no_waf_only_user_agent_added(mocker):
+  request = mocker.patch(
+    "duplocloud.client.requests.request",
+    return_value=_ok_response(mocker))
+  DuploCtl(host=host, token="t").load_client("duplo").get("x")
+  headers = request.call_args.kwargs["headers"]
+  assert headers["User-Agent"].startswith("duploctl/")
+  assert "X-Duplo-CI" not in headers
+  assert "X-Duplo-Waf" not in headers
