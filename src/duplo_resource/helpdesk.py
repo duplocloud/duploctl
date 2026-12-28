@@ -1,5 +1,5 @@
 import copy
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus
 
 from duplocloud.controller import DuploCtl
 from duplocloud.commander import Command
@@ -319,6 +319,115 @@ class HelpdeskResource(DuploResource):
           f"{self.kind} '{rid}' still exists (status '{status}')")
 
     self.wait(wait_check, cfg["timeout"], cfg["poll"])
+
+
+class HelpdeskMetadataResource(DuploResource):
+  """Metadata commands for an AI HelpDesk admin record.
+
+  The backend gives every admin collection the same ``{id}/metadata``
+  routes. Subclasses name their ``collection`` and provide ``find``.
+  """
+
+  collection = None
+
+  def _metadata_path(self, name: str, id: str) -> str:
+    """Resolve the record and build its metadata endpoint."""
+    rid = self.find(name=name, id=id)["id"]
+    return f"admin/data/{self.collection}/{quote_plus(rid)}/metadata"
+
+  @Command()
+  def get_metadata(self,
+                   name: args.NAME = None,
+                   id: args.ID = None) -> dict:
+    """Get the metadata of a record.
+
+    Usage: CLI Usage
+      ```sh
+      duploctl {{command}} get_metadata <name>
+      duploctl {{command}} get_metadata --id <id>
+      ```
+
+    Args:
+      name: The record name.
+      id: The record id. Skips the name lookup when provided.
+
+    Returns:
+      metadata: The metadata as a map of keys to values.
+
+    Raises:
+      DuploNotFound: If no record matches the name or id.
+    """
+    response = self.client.get(self._metadata_path(name, id)).json()
+    return unwrap_data(response)
+
+  @Command()
+  def set_metadata(self,
+                   name: args.NAME = None,
+                   id: args.ID = None,
+                   key: args.KEY = None,
+                   value: args.CONTENT = None) -> dict:
+    """Create or update one metadata entry on a record.
+
+    Usage: CLI Usage
+      ```sh
+      duploctl {{command}} set_metadata <name> --key <key> --value <value>
+      ```
+
+    Args:
+      name: The record name.
+      id: The record id. Skips the name lookup when provided.
+      key: The metadata key. Keys are case-sensitive.
+      value: The metadata value. An empty string is allowed.
+
+    Returns:
+      entry: The stored ``key`` and ``value``.
+
+    Raises:
+      DuploError: If the key or the value is missing.
+      DuploNotFound: If no record matches the name or id.
+    """
+    if not key:
+      raise DuploError("--key is required")
+    if value is None:
+      raise DuploError("--value is required")
+    response = self.client.post(
+        self._metadata_path(name, id), {"Key": key, "Value": value}).json()
+    return unwrap_data(response)
+
+  @Command()
+  def delete_metadata(self,
+                      name: args.NAME = None,
+                      id: args.ID = None,
+                      key: args.KEY = None) -> dict:
+    """Delete one metadata entry from a record.
+
+    Deleting a key that is not set succeeds, and the message says so.
+
+    Usage: CLI Usage
+      ```sh
+      duploctl {{command}} delete_metadata <name> --key <key>
+      ```
+
+    Args:
+      name: The record name.
+      id: The record id. Skips the name lookup when provided.
+      key: The metadata key to delete.
+
+    Returns:
+      message: Whether the entry was deleted or was not there.
+
+    Raises:
+      DuploError: If the key is missing.
+      DuploNotFound: If no record matches the name or id.
+    """
+    if not key:
+      raise DuploError("--key is required")
+    response = self.client.delete(
+        f"{self._metadata_path(name, id)}/{quote(key, safe='')}").json()
+    label = f"{self.kind} '{name or id}'"
+    if response.get("data") is False:
+      return {"message": f"metadata '{key}' not found on {label}"}
+    return {"message": f"metadata '{key}' deleted from {label}"}
 
 
 class HelpdeskAdminResource(HelpdeskResource):

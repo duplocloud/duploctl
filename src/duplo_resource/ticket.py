@@ -350,6 +350,40 @@ class DuploTicket(DuploResource):
     return response
 
   @Command()
+  def get_metadata(self,
+                   name: args.NAME = None,
+                   id: args.ID = None) -> dict:
+    """Get the metadata of a ticket.
+
+    Ticket metadata is read-only: the backend has no route to change it.
+
+    Usage: CLI Usage
+      ```sh
+      duploctl ticket get_metadata <name> -W <workspace>
+      ```
+
+    Args:
+      name: The ticket name/identifier (e.g. ``DEVOPS-42``).
+      id: Alias for the ticket name — the backend resolves tickets by
+        their generated name only, so pass the same ``DEVOPS-42`` style
+        identifier here, not an entity id.
+
+    Returns:
+      metadata: The metadata as a map of keys to values.
+
+    Raises:
+      DuploError: If no ticket identifier is given.
+    """
+    identifier = id or name
+    if not identifier:
+      raise DuploError("Either a ticket name or --id is required")
+    response = self.client.get(
+        f"tickets/{self.workspace_id}/"
+        f"{quote_plus(identifier)}/metadata")
+    # a ticket without metadata answers 204 with no body
+    return response.json() if response.content else {}
+
+  @Command()
   def assignee(self,
                name: args.NAME = None,
                id: args.ID = None) -> dict:
@@ -513,11 +547,11 @@ class DuploTicket(DuploResource):
              id: args.ID = None) -> dict:
     """Update an AI HelpDesk ticket.
 
-    Only some fields are applied: ``priority``, ``category``, ``origin``,
-    ``humanOwner``, ``aiAgentId``, ``requestApproval`` and
+    Only some fields are applied: ``title``, ``priority``, ``category``,
+    ``origin``, ``humanOwner``, ``aiAgentId``, ``requestApproval`` and
     ``ticketContextForAgent``. Everything else in the body is ignored,
-    including the title and the status (use ``set_status`` or ``close``
-    for the status). Fields left out of the body keep their stored value.
+    including the status (use ``set_status`` or ``close``). Fields left
+    out of the body keep their stored value.
 
     ``ticketContextForAgent`` is replaced as a whole when it is present,
     so include every scope, skill and persona the ticket should keep.

@@ -2,6 +2,7 @@ import argparse
 import json
 import io
 import pytest
+import requests
 from duplocloud.errors import DuploError
 from duplocloud.argtype import StdinTextAction
 from duplo_resource.ticket import DuploTicket
@@ -462,3 +463,43 @@ def test_delete_requires_identifier(mocker):
 
     with pytest.raises(DuploError, match="name or --id"):
         ticket.delete()
+
+
+@pytest.mark.unit
+def test_get_metadata(mocker):
+    """The ticket route answers with the bare map, not an envelope."""
+    ticket, _, _ = _make_ticket(mocker)
+    client = _make_client(mocker, ticket, get_responses=[{"team": "sre"}])
+
+    assert ticket.get_metadata(name="DEVOPS-42") == {"team": "sre"}
+    client.get.assert_called_once_with(
+        f"tickets/{_WORKSPACE_ID}/DEVOPS-42/metadata")
+
+
+@pytest.mark.unit
+def test_get_metadata_keeps_a_key_named_data(mocker):
+    ticket, _, _ = _make_ticket(mocker)
+    _make_client(mocker, ticket, get_responses=[{"data": "x", "team": "sre"}])
+
+    assert ticket.get_metadata(id="DEVOPS-42") == {"data": "x", "team": "sre"}
+
+
+@pytest.mark.unit
+def test_get_metadata_requires_identifier(mocker):
+    ticket, _, _ = _make_ticket(mocker)
+    _make_client(mocker, ticket)
+
+    with pytest.raises(DuploError, match="--id is required"):
+        ticket.get_metadata()
+
+
+@pytest.mark.unit
+def test_get_metadata_empty_response(mocker):
+    """The backend answers 204 with no body when a ticket has no metadata."""
+    ticket, _, _ = _make_ticket(mocker)
+    client = _make_client(mocker, ticket)
+    response = requests.Response()
+    response.status_code = 204
+    client.get.return_value = response
+
+    assert ticket.get_metadata(name="DEVOPS-42") == {}

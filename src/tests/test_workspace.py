@@ -265,3 +265,121 @@ def test_apply_requires_body(mocker):
 
     with pytest.raises(DuploError, match="body"):
         wksp.apply(body=None)
+
+
+def _make_persona_svc(mocker, wksp):
+    """Wire the persona resource the workspace loads for name lookups."""
+    persona_svc = mocker.MagicMock()
+    persona_svc.find.return_value = {"id": "persona-1", "name": "sre"}
+    persona_svc._id_of.return_value = "persona-1"
+    wksp.duplo.load.return_value = persona_svc
+    return persona_svc
+
+
+@pytest.mark.unit
+def test_add_persona(mocker):
+    wksp = _make_workspace(mocker)
+    persona_svc = _make_persona_svc(mocker, wksp)
+    client = _make_client(mocker, wksp, get_responses=[_DETAIL_RESPONSE])
+
+    result = wksp.add_persona(id=_WORKSPACE_ID, persona_name="sre")
+
+    persona_svc.find.assert_called_once_with(name="sre", id=None)
+    client.post.assert_called_once_with(
+        f"admin/data/workspaces/{_WORKSPACE_ID}/personas/persona-1")
+    assert result["message"] == (
+        f"persona 'sre' added to workspace '{_WORKSPACE_ID}'")
+
+
+@pytest.mark.unit
+def test_remove_persona(mocker):
+    wksp = _make_workspace(mocker)
+    _make_persona_svc(mocker, wksp)
+    client = _make_client(mocker, wksp, get_responses=[_DETAIL_RESPONSE])
+
+    result = wksp.remove_persona(id=_WORKSPACE_ID, persona_id="persona-1")
+
+    client.delete.assert_called_once_with(
+        f"admin/data/workspaces/{_WORKSPACE_ID}/personas/persona-1")
+    assert result["message"] == (
+        f"persona 'persona-1' removed from workspace '{_WORKSPACE_ID}'")
+
+
+@pytest.mark.unit
+def test_list_available_returns_bare_list(mocker):
+    wksp = _make_workspace(mocker)
+    items = [{"id": _WORKSPACE_ID, "name": _WORKSPACE_NAME}]
+    client = _make_client(mocker, wksp, get_responses=[
+        {"success": True, "data": items}])
+
+    assert wksp.list_available() == items
+    client.get.assert_called_once_with("admin/data/workspaces/available")
+
+
+@pytest.mark.unit
+def test_get_secrets(mocker):
+    wksp = _make_workspace(mocker)
+    client = _make_client(mocker, wksp, get_responses=[
+        _DETAIL_RESPONSE,
+        {"success": True, "data": {"API_KEY": "********cdef"}}])
+
+    assert wksp.get_secrets(id=_WORKSPACE_ID) == {"API_KEY": "********cdef"}
+    assert client.get.call_args[0][0] == (
+        f"admin/data/workspaces/{_WORKSPACE_ID}/secrets")
+
+
+@pytest.mark.unit
+def test_get_secrets_empty(mocker):
+    wksp = _make_workspace(mocker)
+    _make_client(mocker, wksp, get_responses=[
+        _DETAIL_RESPONSE, {"success": True, "data": {}}])
+
+    assert wksp.get_secrets(id=_WORKSPACE_ID) == {}
+
+
+@pytest.mark.unit
+def test_set_secrets(mocker):
+    wksp = _make_workspace(mocker)
+    client = _make_client(mocker, wksp, get_responses=[_DETAIL_RESPONSE])
+    client.post.return_value.json.return_value = {
+        "success": True, "data": {"API_KEY": "********cdef"}}
+
+    result = wksp.set_secrets(id=_WORKSPACE_ID, data={"API_KEY": "0123abcdef"})
+
+    client.post.assert_called_once_with(
+        f"admin/data/workspaces/{_WORKSPACE_ID}/secrets",
+        {"API_KEY": "0123abcdef"})
+    assert result == {"API_KEY": "********cdef"}
+
+
+@pytest.mark.unit
+def test_set_secrets_requires_data(mocker):
+    wksp = _make_workspace(mocker)
+    client = _make_client(mocker, wksp, get_responses=[])
+
+    with pytest.raises(DuploError, match="--from-literal"):
+        wksp.set_secrets(id=_WORKSPACE_ID)
+    client.post.assert_not_called()
+
+
+@pytest.mark.unit
+def test_delete_secret_encodes_key_as_path_segment(mocker):
+    wksp = _make_workspace(mocker)
+    client = _make_client(mocker, wksp, get_responses=[_DETAIL_RESPONSE])
+
+    result = wksp.delete_secret(id=_WORKSPACE_ID, key="my key/1")
+
+    client.delete.assert_called_once_with(
+        f"admin/data/workspaces/{_WORKSPACE_ID}/secrets/my%20key%2F1")
+    assert result["message"] == (
+        f"secret 'my key/1' deleted from workspace '{_WORKSPACE_ID}'")
+
+
+@pytest.mark.unit
+def test_delete_secret_requires_key(mocker):
+    wksp = _make_workspace(mocker)
+    client = _make_client(mocker, wksp, get_responses=[])
+
+    with pytest.raises(DuploError, match="--key"):
+        wksp.delete_secret(id=_WORKSPACE_ID)
+    client.delete.assert_not_called()
