@@ -1,11 +1,12 @@
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote_plus
 
 from duplocloud.controller import DuploCtl
 from duplocloud.errors import DuploError, DuploNotFound
 from duplocloud.commander import Command, Resource
 from duplo_resource.helpdesk import HelpdeskMetadataResource
 from duplo_resource.helpdesk_client import (
-    clear_delete_protection, delete_protected_error, unwrap_data)
+    clear_delete_protection, delete_protected_error, key_segment,
+    unwrap_data)
 import duplocloud.args as args
 
 
@@ -56,7 +57,11 @@ class DuploWorkspace(HelpdeskMetadataResource):
 
   @Command()
   def list_available(self) -> list:
-    """List the active AI HelpDesk workspaces that have no tickets.
+    """List the AI HelpDesk workspaces the backend reports as available.
+
+    These are the active workspaces with no assigned tickets. The
+    backend does not record tickets on the workspace yet, so workspaces
+    with open tickets are listed too.
 
     Usage: CLI Usage
       ```sh
@@ -421,7 +426,7 @@ class DuploWorkspace(HelpdeskMetadataResource):
       ```sh
       duploctl workspace set_secrets <name> --from-literal API_KEY=<value>
       duploctl workspace set_secrets <name> --from-file API_KEY=key.txt
-      echo "$API_KEY" | duploctl workspace set_secrets <name> --from-file API_KEY=-
+      echo "$API_KEY" | duploctl workspace set_secrets <name> --from-file KEY=-
       ```
 
     Args:
@@ -452,6 +457,8 @@ class DuploWorkspace(HelpdeskMetadataResource):
                     key: args.KEY = None) -> dict:
     """Delete one secret from a workspace.
 
+    The backend cannot delete a key that contains ``/``.
+
     Usage: CLI Usage
       ```sh
       duploctl workspace delete_secret <name> --key <key>
@@ -466,15 +473,13 @@ class DuploWorkspace(HelpdeskMetadataResource):
       message: A success message.
 
     Raises:
-      DuploError: If the key is missing.
+      DuploError: If the key is missing or invalid.
       DuploNotFound: If the workspace or the secret cannot be found.
     """
-    if not key:
-      raise DuploError("--key is required")
+    segment = key_segment(key)
     wid = self.find(name=name, id=id)["id"]
     self.client.delete(
-        f"admin/data/workspaces/{quote_plus(wid)}/secrets/"
-        f"{quote(key, safe='')}")
+        f"admin/data/workspaces/{quote_plus(wid)}/secrets/{segment}")
     return {"message": f"secret '{key}' deleted from "
                        f"workspace '{name or id}'"}
 

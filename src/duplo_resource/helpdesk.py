@@ -1,5 +1,5 @@
 import copy
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote_plus
 
 from duplocloud.controller import DuploCtl
 from duplocloud.commander import Command
@@ -7,7 +7,8 @@ from duplocloud.errors import (
     DuploError, DuploFailedResource, DuploNotFound, DuploStillWaiting)
 from duplocloud.resource import DuploResource
 from duplo_resource.helpdesk_client import (
-    clear_delete_protection, delete_protected_error, unwrap_data)
+    clear_delete_protection, delete_protected_error, key_segment,
+    unwrap_data)
 import duplocloud.args as args
 
 WAITER_DEFAULTS = {
@@ -417,13 +418,12 @@ class HelpdeskMetadataResource(DuploResource):
       message: Whether the entry was deleted or was not there.
 
     Raises:
-      DuploError: If the key is missing.
+      DuploError: If the key is missing or invalid.
       DuploNotFound: If no record matches the name or id.
     """
-    if not key:
-      raise DuploError("--key is required")
+    segment = key_segment(key)
     response = self.client.delete(
-        f"{self._metadata_path(name, id)}/{quote(key, safe='')}").json()
+        f"{self._metadata_path(name, id)}/{segment}").json()
     label = f"{self.kind} '{name or id}'"
     if response.get("data") is False:
       return {"message": f"metadata '{key}' not found on {label}"}

@@ -367,12 +367,12 @@ def test_delete_secret_encodes_key_as_path_segment(mocker):
     wksp = _make_workspace(mocker)
     client = _make_client(mocker, wksp, get_responses=[_DETAIL_RESPONSE])
 
-    result = wksp.delete_secret(id=_WORKSPACE_ID, key="my key/1")
+    result = wksp.delete_secret(id=_WORKSPACE_ID, key="my key?1")
 
     client.delete.assert_called_once_with(
-        f"admin/data/workspaces/{_WORKSPACE_ID}/secrets/my%20key%2F1")
+        f"admin/data/workspaces/{_WORKSPACE_ID}/secrets/my%20key%3F1")
     assert result["message"] == (
-        f"secret 'my key/1' deleted from workspace '{_WORKSPACE_ID}'")
+        f"secret 'my key?1' deleted from workspace '{_WORKSPACE_ID}'")
 
 
 @pytest.mark.unit
@@ -382,4 +382,16 @@ def test_delete_secret_requires_key(mocker):
 
     with pytest.raises(DuploError, match="--key"):
         wksp.delete_secret(id=_WORKSPACE_ID)
+    client.delete.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("key", [".", ".."])
+def test_delete_secret_rejects_dot_segments(mocker, key):
+    """requests collapses these, which would target the workspace itself."""
+    wksp = _make_workspace(mocker)
+    client = _make_client(mocker, wksp, get_responses=[_DETAIL_RESPONSE])
+
+    with pytest.raises(DuploError, match="Invalid key"):
+        wksp.delete_secret(id=_WORKSPACE_ID, key=key)
     client.delete.assert_not_called()

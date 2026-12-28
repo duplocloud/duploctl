@@ -87,6 +87,15 @@ class TestHelpdeskMetadata:
             resource.delete_metadata(name="x")
         resource.client.delete.assert_not_called()
 
+    @pytest.mark.parametrize("key", [".", ".."])
+    def test_delete_rejects_dot_segments(
+            self, mocker, cls, kind, collection, key):
+        """requests collapses these, which would target the record itself."""
+        resource = _make(mocker, cls)
+        with pytest.raises(DuploError, match="Invalid key"):
+            resource.delete_metadata(name="x", key=key)
+        resource.client.delete.assert_not_called()
+
     def test_cli_flags_parse(self, cls, kind, collection):
         parser = get_parser(extract_args(cls.set_metadata))
         parsed = vars(parser.parse_args(
