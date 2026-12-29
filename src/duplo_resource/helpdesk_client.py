@@ -1,6 +1,8 @@
+from urllib.parse import quote
+
 import requests
 from cachetools import cachedmethod, TTLCache
-from duplocloud.client import _NullCache
+from duplocloud.client import _NullCache, strip_waf_on_redirect
 from duplocloud.commander import Client
 from duplocloud.errors import DuploError, DuploNotFound, DuploConnectionError
 
@@ -43,6 +45,29 @@ def unwrap_items(response: dict) -> list:
     return []
   items = data.get("items")
   return items if isinstance(items, list) else []
+
+
+def key_segment(key: str) -> str:
+  """Encode a metadata or secret key as one URL path segment.
+
+  ``requests`` collapses ``.`` and ``..`` segments even when they are
+  percent-encoded, so a delete of such a key would reach the parent
+  record instead. Those keys are rejected.
+
+  Args:
+    key: The key given by the user.
+
+  Returns:
+    The encoded path segment.
+
+  Raises:
+    DuploError: If the key is missing, ``.`` or ``..``.
+  """
+  if not key:
+    raise DuploError("--key is required")
+  if key in (".", ".."):
+    raise DuploError(f"Invalid key '{key}'")
+  return quote(key, safe="")
 
 
 DELETE_PROTECTION_KEY = "delete_protection"
@@ -209,6 +234,7 @@ class DuploHelpdeskClient():
         url=f"{self.duplo.host}/{self.base_path}/{path}",
         headers=headers,
         timeout=self.duplo.timeout,
+        hooks={"response": strip_waf_on_redirect},
         **kwargs,
       )
     except requests.exceptions.Timeout as e:
@@ -221,6 +247,7 @@ class DuploHelpdeskClient():
 
   def _headers(self) -> dict:
     return {
+      **self.duplo.request_headers(),
       'Content-Type': 'application/json',
       'Authorization': f"Bearer {self._api.token}"
     }

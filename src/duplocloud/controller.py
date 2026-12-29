@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from pathlib import Path
 from .commander import load_resource, load_format, load_client
 from .errors import DuploError, DuploInvalidError
+from .server import HEADLESS_CALLBACK_BIND
 from . import args
 from .commander import Command, get_parser, extract_args, available_resources, VERSION
 from typing import TypeVar
@@ -19,6 +20,8 @@ except ImportError:
   ValidationError = None
 
 T = TypeVar("T")
+# CI providers the DuploCloud wrappers send as X-Duplo-CI
+KNOWN_CI = ("github", "bitbucket", "circleci", "gitlab")
 
 class DuploCtl():
   """Duplo Ctl
@@ -52,6 +55,9 @@ class DuploCtl():
                cache_dir: args.CACHE_DIR=None,
                version: args.VERSION=False,
                interactive: args.INTERACTIVE=False,
+               headless: args.HEADLESS=False,
+               headless_port: args.HEADLESS_PORT=None,
+               headless_bind: args.HEADLESS_BIND=None,
                ctx: args.CONTEXT=None,
                nocache: args.NOCACHE=False,
                browser: args.BROWSER=None,
@@ -62,7 +68,9 @@ class DuploCtl():
                wait: args.WAIT=False,
                wait_timeout: args.WAIT_TIMEOUT=None,
                validate: args.VALIDATE=False,
-               auth_cooldown: args.AUTH_COOLDOWN=None):
+               auth_cooldown: args.AUTH_COOLDOWN=None,
+               ci: args.CI=None,
+               waf: args.WAF=None):
     """DuploCtl Constructor
 
     Creates an instance of a duplocloud client configured for a certain portal. All of the arguments are optional and can be set in the environment or in the config file. The types of each of the arguments are annotated types that are used by argparse to create the command line arguments.
@@ -79,6 +87,9 @@ class DuploCtl():
       cache_dir: The cache directory for the client.
       version: The version of the client.
       interactive: The interactive mode for the client.
+      headless: Log in without a browser by pasting back the redirect url. Implies interactive.
+      headless_port: Listen on this port for the headless callback instead of prompting for a paste. Implies headless.
+      headless_bind: Interface the headless callback listens on. Defaults to loopback.
       ctx: The context to use.
       nocache: The nocache flag for the client.
       browser: The browser to use for interactive login.
@@ -87,6 +98,8 @@ class DuploCtl():
       output: The output format for the client.
       loglevel: The log level for the client.
       auth_cooldown: The auth cooldown setting.
+      ci: The CI provider name sent as the X-Duplo-CI header.
+      waf: The secret sent as the X-Duplo-Waf header.
 
     Returns:
       duplo (DuploCtl): An instance of a DuploCtl.
@@ -95,6 +108,13 @@ class DuploCtl():
     if ctx:
       host = None
       token = None
+    # a callback port is only meaningful for a headless login and headless
+    # login is a flavor of interactive login, so each one implies the next
+    headless_port = self._headless_port(headless_port)
+    if headless_port is not None:
+      headless = True
+    if headless:
+      interactive = True
     # ignore the given token with interactive mode
     if token and interactive:
       token = None
@@ -120,6 +140,9 @@ class DuploCtl():
     self.workspaceid = workspace_id.strip() if workspace_id else workspace_id
     self.version = version
     self.interactive = interactive
+    self.headless = headless
+    self.headless_port = headless_port
+    self.headless_bind = headless_bind or HEADLESS_CALLBACK_BIND
     self.nocache = nocache
     self.browser = browser
     self.isadmin = isadmin
@@ -132,6 +155,13 @@ class DuploCtl():
     self.wait_timeout = wait_timeout
     self.validate = validate
     self.auth_cooldown = auth_cooldown
+    self.ci = self._blank_to_none(ci, lower=True)
+    if self.ci and self.ci not in KNOWN_CI:
+      # still sent as given; the log helps spot values WAF stats split out
+      self.logger.debug(
+        f"DUPLO_CI '{self.ci}' is not one of {', '.join(KNOWN_CI)}")
+    # private so the secret never shows up in a casual attribute dump
+    self._waf = self._blank_to_none(waf)
     self._clients = {}
 
   @staticmethod
@@ -360,6 +390,34 @@ Available Resources:
     d = self.filter(d, query=query)
     return self.format(d)
   
+  def _headless_port(self, value) -> int:
+    """Coerce a headless callback port to an int.
+
+    Ports arrive from three places and only one of them is typed: argparse
+    coerces what it parsed itself, but a port from the environment or from
+    the config file arrives as a string.
+
+    Args:
+      value: The port as given, or None.
+
+    Returns:
+      The port as an int, or None when no port was given.
+
+    Raises:
+      DuploInvalidError: If the value is not a number from 1 to 65535.
+    """
+    if value is None or value == "":
+      return None
+    try:
+      port = int(value)
+    except (TypeError, ValueError) as e:
+      raise DuploInvalidError(
+        f"Invalid headless port '{value}', must be a number") from e
+    if not 1 <= port <= 65535:
+      raise DuploInvalidError(
+        f"Invalid headless port '{value}', must be between 1 and 65535")
+    return port
+
   def use_context(self, name: str = None) -> None:
     """Use Context
 
@@ -381,7 +439,12 @@ Available Resources:
     self._token = ctx.get("token", None)
     self._tenant = ctx.get("tenant", self._tenant)
     self._workspace = ctx.get("workspace", self._workspace)
-    self.interactive = ctx.get("interactive", False)
+    self.headless_port = self._headless_port(
+      ctx.get("headless_port", self.headless_port))
+    self.headless = (ctx.get("headless", self.headless)
+                     or self.headless_port is not None)
+    self.headless_bind = ctx.get("headless_bind", self.headless_bind)
+    self.interactive = ctx.get("interactive", False) or self.headless
     self.isadmin = ctx.get("admin", False)
     self.nocache = ctx.get("nocache", False)
 
@@ -583,6 +646,16 @@ Available Resources:
     # interactive settings or token
     if self.interactive:
       cmd.append("--interactive")
+      # a generated command runs later in the same place, so it needs the
+      # same browserless login settings this command was given
+      if self.headless:
+        cmd.append("--headless")
+      if self.headless_port is not None:
+        cmd.append("--headless-port")
+        cmd.append(str(self.headless_port))
+      if self.headless_port is not None and self.headless_bind != HEADLESS_CALLBACK_BIND:
+        cmd.append("--headless-bind")
+        cmd.append(self.headless_bind)
       if self.nocache:
         cmd.append("--nocache")
       if self.browser:
@@ -592,6 +665,45 @@ Available Resources:
       cmd.append("--token")
       cmd.append(self._token)
     return cmd
+
+  def request_headers(self) -> dict:
+    """Request Headers
+
+    The identifying headers every DuploCloud request carries. The
+    User-Agent is always set. X-Duplo-CI and X-Duplo-Waf are only set
+    when the ci or waf settings have a value. Each HTTP client merges
+    these under its own auth headers.
+
+    Returns:
+      headers: The header names and values to send.
+
+    Raises:
+      DuploError: If a value contains control characters. The message
+        names the setting but never the value.
+    """
+    headers = {"User-Agent": f"duploctl/{VERSION}"}
+    for name, env, value in (
+      ("X-Duplo-CI", "DUPLO_CI", self.ci),
+      ("X-Duplo-Waf", "DUPLO_WAF", self._waf),
+    ):
+      if value is None:
+        continue
+      if any(ord(c) < 32 or ord(c) == 127 or ord(c) > 255 for c in value):
+        raise DuploError(
+          f"{env} contains control or non-latin-1 characters and cannot be "
+          "sent as a header")
+      headers[name] = value
+    return headers
+
+  @staticmethod
+  def _blank_to_none(value: str, lower: bool = False) -> str:
+    """Strip a setting, treating an empty or blank value as unset."""
+    if value is None:
+      return None
+    value = value.strip()
+    if not value:
+      return None
+    return value.lower() if lower else value
 
   def _sanitize_host(self, host: str) -> str:
     """Sanitize Host

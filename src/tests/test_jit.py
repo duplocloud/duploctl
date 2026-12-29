@@ -54,6 +54,17 @@ def test_mask_in_ci_accepts_uppercase_true(monkeypatch, capsys):
   assert "::add-mask::secret" in capsys.readouterr().err
 
 
+@pytest.mark.unit
+def test_without_token_drops_token_pair():
+  assert jit_module.without_token(
+    ["x", "--host", "h", "--token", "t", "--admin"]) == ["x", "--host", "h", "--admin"]
+
+
+@pytest.mark.unit
+def test_without_token_leaves_command_without_token():
+  assert jit_module.without_token(["x", "--interactive"]) == ["x", "--interactive"]
+
+
 @pytest.mark.integration
 @pytest.mark.jit
 class TestJIT:
@@ -193,3 +204,44 @@ class TestJIT:
     result = r.update_aws_config(profile_name)
     assert "updated" in result["message"].lower()
     os.environ.pop("AWS_CONFIG_FILE", None)
+
+
+def _jit_with_token(monkeypatch, tmp_path):
+  monkeypatch.setenv("HOME", str(tmp_path))
+  duplo = DuploCtl(host="https://example.duplocloud.net", token="portal-secret",
+                   tenant_id="tid", isadmin=True)
+  svc = duplo.load("jit")
+  monkeypatch.setattr(svc, "k8s_context", lambda planId=None: {
+    "Name": "duploinfra-myplan", "ApiServer": "https://k8s.example",
+    "DefaultNamespace": "default"})
+  return svc
+
+
+@pytest.mark.unit
+def test_update_kubeconfig_keeps_token_out_of_file(monkeypatch, tmp_path):
+  path = tmp_path / "kubeconfig"
+  monkeypatch.setenv("KUBECONFIG", str(path))
+  _jit_with_token(monkeypatch, tmp_path).update_kubeconfig(planId="myplan")
+  written = path.read_text()
+  assert "portal-secret" not in written
+  assert "--token" not in written
+
+
+@pytest.mark.unit
+def test_update_aws_config_keeps_token_out_of_file(monkeypatch, tmp_path):
+  path = tmp_path / "aws-config"
+  monkeypatch.setenv("AWS_CONFIG_FILE", str(path))
+  _jit_with_token(monkeypatch, tmp_path).update_aws_config("duplo")
+  written = path.read_text()
+  assert "portal-secret" not in written
+  assert "--token" not in written
+
+
+@pytest.mark.unit
+def test_update_kubeconfig_writes_first_kubeconfig_entry(monkeypatch, tmp_path):
+  first, second = tmp_path / "a.yaml", tmp_path / "b.yaml"
+  monkeypatch.setenv("KUBECONFIG", f"{first}{os.pathsep}{second}")
+  _jit_with_token(monkeypatch, tmp_path).update_kubeconfig(planId="myplan")
+  assert first.exists()
+  assert not second.exists()
+  assert not (tmp_path / f"a.yaml{os.pathsep}{second}").exists()

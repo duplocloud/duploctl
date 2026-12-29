@@ -2,6 +2,7 @@ import argparse
 import json
 import io
 import pytest
+import requests
 from duplocloud.errors import DuploError
 from duplocloud.argtype import StdinTextAction
 from duplo_resource.ticket import DuploTicket
@@ -379,6 +380,69 @@ def test_close_defaults_to_resolved(mocker):
 
 
 @pytest.mark.unit
+def test_update_puts_body_and_returns_stored_ticket(mocker):
+    ticket, _, _ = _make_ticket(mocker)
+    before = {"name": _TICKET_NAME, "origin": "duploctl"}
+    after = {"name": _TICKET_NAME, "origin": "duploctl", "priority": "high"}
+    client = _make_client(mocker, ticket, get_responses=[before, after])
+    put_mock = mocker.MagicMock()
+    put_mock.json.return_value = before
+    client.put.return_value = put_mock
+
+    result = ticket.update(name=_TICKET_NAME, body={"priority": "high"})
+
+    url, body = client.put.call_args[0]
+    assert url.endswith(f"tickets/{_WORKSPACE_ID}/{_TICKET_NAME}")
+    assert body == {"priority": "high", "origin": "duploctl"}
+    client.disable_get_cache.assert_called_once()
+    assert result == after
+
+
+@pytest.mark.unit
+def test_update_keeps_origin_from_body(mocker):
+    ticket, _, _ = _make_ticket(mocker)
+    client = _make_client(mocker, ticket, get_responses=[{}])
+
+    ticket.update(name=_TICKET_NAME, body={"origin": "slack"})
+
+    assert client.put.call_args[0][1] == {"origin": "slack"}
+    client.get.assert_called_once()
+
+
+@pytest.mark.unit
+def test_update_accepts_id(mocker):
+    ticket, _, _ = _make_ticket(mocker)
+    client = _make_client(mocker, ticket, get_responses=[{}, {}])
+
+    ticket.update(id=_TICKET_NAME, body={"category": "infra"})
+
+    assert client.put.call_args[0][0].endswith(
+        f"tickets/{_WORKSPACE_ID}/{_TICKET_NAME}")
+
+
+@pytest.mark.unit
+def test_update_requires_body(mocker):
+    ticket, _, _ = _make_ticket(mocker)
+    client = _make_client(mocker, ticket)
+
+    with pytest.raises(DuploError, match="body"):
+        ticket.update(name=_TICKET_NAME)
+
+    client.put.assert_not_called()
+
+
+@pytest.mark.unit
+def test_update_requires_identifier(mocker):
+    ticket, _, _ = _make_ticket(mocker)
+    client = _make_client(mocker, ticket)
+
+    with pytest.raises(DuploError, match="name or --id"):
+        ticket.update(body={"priority": "high"})
+
+    client.put.assert_not_called()
+
+
+@pytest.mark.unit
 def test_delete(mocker):
     ticket, wksp_svc, _ = _make_ticket(mocker)
     client = _make_client(mocker, ticket)
@@ -399,3 +463,43 @@ def test_delete_requires_identifier(mocker):
 
     with pytest.raises(DuploError, match="name or --id"):
         ticket.delete()
+
+
+@pytest.mark.unit
+def test_get_metadata(mocker):
+    """The ticket route answers with the bare map, not an envelope."""
+    ticket, _, _ = _make_ticket(mocker)
+    client = _make_client(mocker, ticket, get_responses=[{"team": "sre"}])
+
+    assert ticket.get_metadata(name="DEVOPS-42") == {"team": "sre"}
+    client.get.assert_called_once_with(
+        f"tickets/{_WORKSPACE_ID}/DEVOPS-42/metadata")
+
+
+@pytest.mark.unit
+def test_get_metadata_keeps_a_key_named_data(mocker):
+    ticket, _, _ = _make_ticket(mocker)
+    _make_client(mocker, ticket, get_responses=[{"data": "x", "team": "sre"}])
+
+    assert ticket.get_metadata(id="DEVOPS-42") == {"data": "x", "team": "sre"}
+
+
+@pytest.mark.unit
+def test_get_metadata_requires_identifier(mocker):
+    ticket, _, _ = _make_ticket(mocker)
+    _make_client(mocker, ticket)
+
+    with pytest.raises(DuploError, match="--id is required"):
+        ticket.get_metadata()
+
+
+@pytest.mark.unit
+def test_get_metadata_empty_response(mocker):
+    """The backend answers 204 with no body when a ticket has no metadata."""
+    ticket, _, _ = _make_ticket(mocker)
+    client = _make_client(mocker, ticket)
+    response = requests.Response()
+    response.status_code = 204
+    client.get.return_value = response
+
+    assert ticket.get_metadata(name="DEVOPS-42") == {}

@@ -14,6 +14,13 @@ and implementation detail belong in the PR, not here.
 
 ### Added
 
+- `--ci`/`DUPLO_CI` and `--waf`/`DUPLO_WAF` send `X-Duplo-CI`/`X-Duplo-Waf` on every DuploCloud request, and requests now identify as `User-Agent: duploctl/<version>`
+- `k8s_credentials update_kubeconfig` and `aws_credentials update_aws_config` wire AI HelpDesk JIT credentials into kubectl and the AWS CLI through the new `k8s_credentials exec_credential` and `aws_credentials credential_process` commands, which cache credentials until shortly before they expire
+- AI HelpDesk integration suite covers the agent and ticket lifecycle and the admin records (quota, command policy, persona, command policy mapping)
+- AI HelpDesk integration suite covers the ConfigMap and Secret lifecycle inside a long-lived namespace named by `DUPLO_HD_K8S_WORKSPACE` and `DUPLO_HD_K8S_NAMESPACE`; the tests skip when the two are unset
+- `ticket update <name> -f ticket.yaml` — changes an AI HelpDesk ticket's title, priority, category, origin, human owner, agent, approval setting or agent context.
+- `workspace add_persona`/`remove_persona`, `workspace get_secrets`/`set_secrets`/`delete_secret` and `workspace list_available` for AI HelpDesk workspaces
+- `get_metadata`/`set_metadata`/`delete_metadata` on `workspace` and `agent`, and a read-only `ticket get_metadata`
 - `hd_cronjob update_image <name> <image>` — updates the first container image of an AI HelpDesk CronJob's job template, mirroring the core platform's `cronjob update_image`. Implemented as a fetch-patch-update of the record (the backend has no dedicated cronjob update-image endpoint); honors `--wait`. Accepts `--id` to target one of several cronjobs sharing a name across namespaces.
 - `hd_job create --wait` now waits for the Kubernetes Job to run to completion (gating on the Job's `Complete` condition and failing terminally on a `Failed` condition with its message), matching the core platform's `job create --wait` semantics.
 - New `aws_credentials` resource — mints just-in-time AWS credentials from an AI HelpDesk (the helpdesk counterpart to `jit aws`). `list` shows the workspace's AWS cloud scopes; `find` mints STS credentials for a scope by name/id (defaulting to the workspace's only AWS scope) or, with `--rg`, for the IAM role attached to a resource group. Returns the access key, secret, session token, region, expiry, and a federated console URL.
@@ -28,6 +35,9 @@ and implementation detail belong in the PR, not here.
 - `service update_image --wait` finishes when the new tag points at the same image bytes as the old one, instead of timing out with exit 152
 - `service` waits on image, config, env and label updates finish only after the previous ReplicaSet's pods are gone, so a rollout whose pods never become Ready times out instead of reporting success
 - `service restart --wait` waits for the restarted pods instead of returning before the restart starts
+- `jit update_kubeconfig` and `jit update_aws_config` no longer write the portal token into `~/.kube/config` and `~/.aws/config`; the generated commands read `DUPLO_TOKEN` from the environment instead, so export it where the token used to come from the file; contexts and profiles written by an earlier version keep their token until the command is re-run for them
+- `jit update_kubeconfig` writes to the first path in a multi-path `KUBECONFIG` instead of creating a file named after the whole value
+- `k8s_credentials update_kubeconfig` names its kubeconfig entries `<workspace>-<cluster>`, so same-named clusters in two workspaces no longer overwrite each other; entries written under the bare cluster name stay until removed
 - `service update_otherdockerconfig` copies `AgentPlatform` and `AllocationTags` to the top level, so Kubernetes services no longer fail with "Requested replicas more than the total hosts available"
 - `workspace delete`, `namespace delete` (and the other helpdesk K8s deletes), and `resource_group delete`/`deprovision` take `--force` to clear the backend's default delete protection; without it a protected record gets `--force` guidance instead of a raw backend error. `resource_group delete` on a live group now points at `deprovision` instead of clearing its protection
 - `service update_image` updates the image again on non-Kubernetes services (e.g. native Docker), fails when the backend accepts an update but returns a different image, and rejects sidecar/init updates off Kubernetes
@@ -40,6 +50,13 @@ and implementation detail belong in the PR, not here.
 
 ### Added
 
+- **Headless login** (`--headless` / `--no-browser`, `DUPLO_HEADLESS`) for machines that cannot open a browser, such as a remote host over ssh or a container. duploctl prints the login url, the user opens it in a browser anywhere, and pastes back the `http://localhost:56789/?t=...` address the browser was redirected to. The token is parsed from the url and cached like any other interactive login.
+  - `--headless-port` (`DUPLO_HEADLESS_PORT`) receives the callback on a fixed, forwarded port (`ssh -L 56789:localhost:56789`) instead of prompting for a paste, so it also works where there is no terminal, e.g. an AWS `credential_process` or a kubectl exec credential plugin.
+  - The callback listens on loopback by default; `--headless-bind` (`DUPLO_HEADLESS_BIND`) widens it for a container whose port is published.
+  - Paste mode leaves a long lived token in browser history, so the prompt and the docs say so and point at `--headless-port` instead.
+  - `--headless` and `--headless-port` imply `--interactive`. All three flags are carried into the commands generated by `jit update_aws_config` and `jit update_kubeconfig`, and can be set in a config context.
+  - The browser login now warns and prints the login url when no browser could be launched, instead of silently waiting for a callback that will never come, and fails fast with a pointer to `--headless` when `--browser` names a browser that is not installed.
+  - Thanks to [@thegreatco](https://github.com/thegreatco) for the original contribution in [#278](https://github.com/duplocloud/duploctl/pull/278).
 - **AI HelpDesk admin control-plane resources** — eleven new entities managed by a shared declarative base (`HelpdeskAdminResource`): `scope`, `provider`, `hd_user` (helpdesk user; `user` is the Core Platform resource), `persona`, `skill`, `mcp_server`, `permission_set`, `quota`, `quota_mapping`, `command_policy`, and `command_policy_mapping`, each with `list`/`find`/`create`/`update`/`apply`/`delete`. Updates are full replaces and always carry the record `id` in the body, avoiding the backend's self-collision on admin PUTs. The collection inventory mirrors the duploai terraform provider.
 - `workspace add_scope`/`remove_scope` (`--scope`/`--scope_id`) attach or detach a scope, mirroring `add_agent`/`remove_agent`.
 - **HelpDesk waiter** in the shared helpdesk base: resources that declare a `waiter` poll status to `Complete` under `--wait`, aborting on `Failed`/`Blocked`/`WaitingForApproval`/`DeprovisionFailed` with the `blockedReason` detail, with optional secondary ready gates — the same semantics as the terraform provider. The admin entities are synchronous and don't use it; it lands here for the workspace-scoped resource families that follow.
