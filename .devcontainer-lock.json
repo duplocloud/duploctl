@@ -6,9 +6,9 @@
       "integrity": "sha256:d6dee5e399eaee4090b5847afb7516ae7b52a066a863cc29120f66bea9f2d580"
     },
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
-      "version": "1.10.3",
-      "resolved": "ghcr.io/devcontainers/features/docker-outside-of-docker@sha256:b499ed838d362615b0681c2eca96525b009ecdbc1f2679351930b10fd3894bcd",
-      "integrity": "sha256:b499ed838d362615b0681c2eca96525b009ecdbc1f2679351930b10fd3894bcd"
+      "version": "1.11.0",
+      "resolved": "ghcr.io/devcontainers/features/docker-outside-of-docker@sha256:7e91ad401969374e320343c36866565260db6a579acec214df46e9682b4b3a52",
+      "integrity": "sha256:7e91ad401969374e320343c36866565260db6a579acec214df46e9682b4b3a52"
     },
     "ghcr.io/devcontainers/features/git:1": {
       "version": "1.3.8",
@@ -29,9 +29,9 @@
       ]
     },
     "ghcr.io/duplocloud/devcontainers/ai:2": {
-      "version": "2.1.0",
-      "resolved": "ghcr.io/duplocloud/devcontainers/ai@sha256:244ffe80fc91544967f241a06a2a6e9b1367bbeec4e02146036d061902012ef5",
-      "integrity": "sha256:244ffe80fc91544967f241a06a2a6e9b1367bbeec4e02146036d061902012ef5"
+      "version": "2.2.0",
+      "resolved": "ghcr.io/duplocloud/devcontainers/ai@sha256:1443a55e6c17be9e96d5a0b0a08c9341f4eaebd99484853bcb87153866e05ac5",
+      "integrity": "sha256:1443a55e6c17be9e96d5a0b0a08c9341f4eaebd99484853bcb87153866e05ac5"
     },
     "ghcr.io/duplocloud/devcontainers/aws-cli:1": {
       "version": "1.0.13",
@@ -55,9 +55,9 @@
       ]
     },
     "ghcr.io/duplocloud/devcontainers/github:latest": {
-      "version": "2.0.0",
-      "resolved": "ghcr.io/duplocloud/devcontainers/github@sha256:fb1680931d2cd232fb483a627100563e9bf386c9da84ed732bbc28190d9b89a5",
-      "integrity": "sha256:fb1680931d2cd232fb483a627100563e9bf386c9da84ed732bbc28190d9b89a5",
+      "version": "2.1.0",
+      "resolved": "ghcr.io/duplocloud/devcontainers/github@sha256:7810427043d3c7574d3ab7ea30d274e043cd43496687a4c5f041edc4a796e88c",
+      "integrity": "sha256:7810427043d3c7574d3ab7ea30d274e043cd43496687a4c5f041edc4a796e88c",
       "dependsOn": [
         "ghcr.io/duplocloud/devcontainers/git:1"
       ]
