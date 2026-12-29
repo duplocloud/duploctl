@@ -91,6 +91,78 @@ class TestHelpdeskWorkspace:
         assert len(matches) == 1
 
     @pytest.mark.dependency(depends=["hd_workspace_create"], scope="session")
+    @pytest.mark.order(305)
+    def test_list_available_workspaces(self, workspace_resource):
+        """A workspace without tickets counts as available."""
+        items = execute_test(workspace_resource.list_available)
+        assert self.workspace_id in [w["id"] for w in items]
+
+    @pytest.mark.dependency(depends=["hd_workspace_create"], scope="session")
+    @pytest.mark.order(306)
+    def test_workspace_metadata(self, workspace_resource):
+        """Set, read and delete an entry whose key needs URL encoding."""
+        target = {"id": self.workspace_id}
+        key = "cost center/a"
+        execute_test(workspace_resource.set_metadata, **target,
+                     key=key, value="42")
+        found = execute_test(workspace_resource.get_metadata, **target)
+        assert found[key] == "42"
+        gone = execute_test(workspace_resource.delete_metadata, **target,
+                            key=key)
+        assert "deleted" in gone["message"]
+        found = execute_test(workspace_resource.get_metadata, **target)
+        assert key not in found
+        again = execute_test(workspace_resource.delete_metadata, **target,
+                             key=key)
+        assert "not found" in again["message"]
+
+    @pytest.mark.dependency(depends=["hd_workspace_create"], scope="session")
+    @pytest.mark.order(307)
+    def test_workspace_secrets(self, workspace_resource):
+        """Secrets merge by key, come back masked, and delete by key."""
+        target = {"id": self.workspace_id}
+        assert execute_test(workspace_resource.get_secrets, **target) == {}
+        execute_test(workspace_resource.set_secrets, **target,
+                     data={"FIRST": "dctl-first-1111"})
+        execute_test(workspace_resource.set_secrets, **target,
+                     data={"SECOND KEY": "dctl-second-2222"})
+        found = execute_test(workspace_resource.get_secrets, **target)
+        assert set(found) == {"FIRST", "SECOND KEY"}
+        assert found["FIRST"].endswith("1111")
+        assert "dctl-first" not in found["FIRST"]
+        execute_test(workspace_resource.delete_secret, **target,
+                     key="SECOND KEY")
+        found = execute_test(workspace_resource.get_secrets, **target)
+        assert set(found) == {"FIRST"}
+        with pytest.raises(DuploNotFound):
+            workspace_resource.delete_secret(**target, key="SECOND KEY")
+
+    @pytest.mark.dependency(depends=["hd_workspace_create"], scope="session")
+    @pytest.mark.order(308)
+    def test_workspace_persona(self, duplo, workspace_resource):
+        """Attach a scratch persona by name and detach it by id."""
+        personas = duplo.load("persona")
+        name = f"{self.workspace_name}-persona"
+        created = execute_test(personas.create, body={
+            "name": name,
+            "description": "duploctl integration test persona",
+            "skillIds": [],
+        })
+        try:
+            execute_test(workspace_resource.add_persona,
+                         id=self.workspace_id, persona_name=name)
+            found = execute_test(workspace_resource.find,
+                                 id=self.workspace_id)
+            assert created["id"] in found["personaIds"]
+            execute_test(workspace_resource.remove_persona,
+                         id=self.workspace_id, persona_id=created["id"])
+            found = execute_test(workspace_resource.find,
+                                 id=self.workspace_id)
+            assert created["id"] not in (found.get("personaIds") or [])
+        finally:
+            execute_test(personas.delete, id=created["id"])
+
+    @pytest.mark.dependency(depends=["hd_workspace_create"], scope="session")
     @pytest.mark.order(309)
     def test_delete_workspace(self, workspace_resource):
         """Force-delete the scratch workspace and verify it is gone.
@@ -198,6 +270,17 @@ class TestHelpdeskAgentTicket:
         assert found["id"] == self.agent_ids[0]
         assert found["description"] == "applied"
 
+    @pytest.mark.dependency(depends=["hd_at_agents"], scope="session")
+    @pytest.mark.order(322)
+    def test_agent_metadata(self, duplo):
+        agents = duplo.load("agent")
+        name = self.agent_names[0]
+        execute_test(agents.set_metadata, name, key="team", value="platform")
+        found = execute_test(agents.get_metadata, name)
+        assert found["team"] == "platform"
+        execute_test(agents.delete_metadata, name, key="team")
+        assert "team" not in execute_test(agents.get_metadata, name)
+
     @pytest.mark.dependency(name="hd_at_attached",
                             depends=["hd_at_agents"], scope="session")
     @pytest.mark.order(323)
@@ -222,6 +305,18 @@ class TestHelpdeskAgentTicket:
         type(self).ticket_name = created["ticketname"]
         names = [t.get("name") for t in execute_test(tickets.list)]
         assert self.ticket_name in names
+
+    @pytest.mark.dependency(depends=["hd_at_ticket"], scope="session")
+    @pytest.mark.order(324)
+    def test_ticket_metadata_and_title(self, duplo):
+        """Metadata reads as a map, and update applies the title."""
+        tickets = self._tickets(duplo)
+        found = execute_test(tickets.get_metadata, self.ticket_name)
+        assert isinstance(found, dict)
+        title = f"{self.workspace_name} renamed"
+        updated = execute_test(
+            tickets.update, body={"title": title}, name=self.ticket_name)
+        assert updated["title"] == title
 
     @pytest.mark.dependency(depends=["hd_at_ticket"], scope="session")
     @pytest.mark.order(325)

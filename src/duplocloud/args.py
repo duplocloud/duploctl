@@ -449,6 +449,21 @@ SCOPEID = Arg("scope_id", "--scope_id", "--sid",
               required=False,
               default=None)
 
+PERSONANAME = Arg("persona_name", "--persona_name", "--persona",
+                  help="AI HelpDesk persona name.",
+                  required=False,
+                  default=None)
+
+PERSONAID = Arg("persona_id", "--persona_id",
+                help="AI HelpDesk persona ID. Skips the persona name lookup when provided.",
+                required=False,
+                default=None)
+
+KEY = Arg("key", "--key",
+          help="The key of a single metadata entry or secret.",
+          required=False,
+          default=None)
+
 WORKSPACE = Arg("workspace", "--workspace", "--wksp", "-W",
                 help="AI HelpDesk workspace name. Resolved to a workspace id "
                      "via the workspaces lookup.",

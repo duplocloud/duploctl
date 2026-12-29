@@ -2,15 +2,16 @@ from urllib.parse import quote_plus
 
 from duplocloud.controller import DuploCtl
 from duplocloud.errors import DuploError, DuploNotFound
-from duplocloud.resource import DuploResource
 from duplocloud.commander import Command, Resource
+from duplo_resource.helpdesk import HelpdeskMetadataResource
 from duplo_resource.helpdesk_client import (
-    clear_delete_protection, delete_protected_error, unwrap_data)
+    clear_delete_protection, delete_protected_error, key_segment,
+    unwrap_data)
 import duplocloud.args as args
 
 
 @Resource("workspace", scope="portal", client="helpdesk")
-class DuploWorkspace(DuploResource):
+class DuploWorkspace(HelpdeskMetadataResource):
   """Manage AI HelpDesk workspaces in DuploCloud.
 
   A workspace groups AI HelpDesk tickets and agents. Tickets are keyed
@@ -18,10 +19,13 @@ class DuploWorkspace(DuploResource):
   resolves from the human-readable name shown in the portal.
   """
 
+  collection = "workspaces"
+
   def __init__(self, duplo: DuploCtl):
     super().__init__(duplo)
     self.__agent_svc = self.duplo.load("agent")
     self.__scope_svc = None
+    self.__persona_svc = None
 
   @property
   def _scope_svc(self):
@@ -29,6 +33,13 @@ class DuploWorkspace(DuploResource):
     if self.__scope_svc is None:
       self.__scope_svc = self.duplo.load("scope")
     return self.__scope_svc
+
+  @property
+  def _persona_svc(self):
+    """Lazy-load the persona resource for the persona mapping commands."""
+    if self.__persona_svc is None:
+      self.__persona_svc = self.duplo.load("persona")
+    return self.__persona_svc
 
   @Command("ls")
   def list(self) -> list:
@@ -43,6 +54,24 @@ class DuploWorkspace(DuploResource):
       list: A list of workspace objects.
     """
     return self.client.get_items("admin/data/workspaces")
+
+  @Command()
+  def list_available(self) -> list:
+    """List the AI HelpDesk workspaces the backend reports as available.
+
+    These are the active workspaces with no assigned tickets. The
+    backend does not record tickets on the workspace yet, so workspaces
+    with open tickets are listed too.
+
+    Usage: CLI Usage
+      ```sh
+      duploctl workspace list_available
+      ```
+
+    Returns:
+      list: A list of workspace objects.
+    """
+    return self.client.get("admin/data/workspaces/available").json()["data"]
 
   @Command()
   def find(self,
@@ -276,6 +305,182 @@ class DuploWorkspace(DuploResource):
     self.client.delete(
         f"admin/data/workspaces/{quote_plus(wid)}/scopes/{quote_plus(sid)}")
     return {"message": f"scope '{scope_name or scope_id}' removed from "
+                       f"workspace '{name or id}'"}
+
+  @Command()
+  def add_persona(self,
+                  name: args.NAME = None,
+                  id: args.ID = None,
+                  persona_name: args.PERSONANAME = None,
+                  persona_id: args.PERSONAID = None) -> dict:
+    """Add a persona to a workspace.
+
+    The workspace and persona are each resolved by name or id via their
+    respective `find` commands.
+
+    Usage: CLI Usage
+      ```sh
+      duploctl workspace add_persona <name> --persona <persona name>
+      duploctl workspace add_persona --id <id> --persona_id <persona id>
+      ```
+
+    Args:
+      name: The workspace name.
+      id: The workspace id. Skips the workspace name lookup.
+      persona_name: The persona name to add.
+      persona_id: The persona id to add. Skips the persona name lookup.
+
+    Returns:
+      message: A success message.
+
+    Raises:
+      DuploNotFound: If the workspace or persona cannot be found.
+    """
+    wid = self.find(name=name, id=id)["id"]
+    persona = self._persona_svc.find(name=persona_name, id=persona_id)
+    pid = self._persona_svc._id_of(persona)
+    self.client.post(
+        f"admin/data/workspaces/{quote_plus(wid)}/personas/{quote_plus(pid)}")
+    return {"message": f"persona '{persona_name or persona_id}' added to "
+                       f"workspace '{name or id}'"}
+
+  @Command()
+  def remove_persona(self,
+                     name: args.NAME = None,
+                     id: args.ID = None,
+                     persona_name: args.PERSONANAME = None,
+                     persona_id: args.PERSONAID = None) -> dict:
+    """Remove a persona from a workspace.
+
+    The workspace and persona are each resolved by name or id via their
+    respective `find` commands.
+
+    Usage: CLI Usage
+      ```sh
+      duploctl workspace remove_persona <name> --persona <persona name>
+      duploctl workspace remove_persona --id <id> --persona_id <persona id>
+      ```
+
+    Args:
+      name: The workspace name.
+      id: The workspace id. Skips the workspace name lookup.
+      persona_name: The persona name to remove.
+      persona_id: The persona id to remove. Skips the persona name lookup.
+
+    Returns:
+      message: A success message.
+
+    Raises:
+      DuploNotFound: If the workspace or persona cannot be found.
+    """
+    wid = self.find(name=name, id=id)["id"]
+    persona = self._persona_svc.find(name=persona_name, id=persona_id)
+    pid = self._persona_svc._id_of(persona)
+    self.client.delete(
+        f"admin/data/workspaces/{quote_plus(wid)}/personas/{quote_plus(pid)}")
+    return {"message": f"persona '{persona_name or persona_id}' removed from "
+                       f"workspace '{name or id}'"}
+
+  @Command()
+  def get_secrets(self,
+                  name: args.NAME = None,
+                  id: args.ID = None) -> dict:
+    """Get the secrets of a workspace.
+
+    The backend masks the values, so at most the last four characters
+    of each one are shown.
+
+    Usage: CLI Usage
+      ```sh
+      duploctl workspace get_secrets <name>
+      duploctl workspace get_secrets --id <id>
+      ```
+
+    Args:
+      name: The workspace name.
+      id: The workspace id. Skips the workspace name lookup.
+
+    Returns:
+      secrets: The secret keys with their masked values.
+
+    Raises:
+      DuploNotFound: If the workspace cannot be found.
+    """
+    wid = self.find(name=name, id=id)["id"]
+    response = self.client.get(
+        f"admin/data/workspaces/{quote_plus(wid)}/secrets").json()
+    return unwrap_data(response)
+
+  @Command()
+  def set_secrets(self,
+                  name: args.NAME = None,
+                  id: args.ID = None,
+                  data: args.DATAMAP = None) -> dict:
+    """Create or update secrets on a workspace.
+
+    The given keys are merged into the stored ones, and keys that are
+    not given stay as they are. Values must not be empty. Use
+    ``--from-file`` to keep a value out of the shell history.
+
+    Usage: CLI Usage
+      ```sh
+      duploctl workspace set_secrets <name> --from-literal API_KEY=<value>
+      duploctl workspace set_secrets <name> --from-file API_KEY=key.txt
+      echo "$API_KEY" | duploctl workspace set_secrets <name> --from-file KEY=-
+      ```
+
+    Args:
+      name: The workspace name.
+      id: The workspace id. Skips the workspace name lookup.
+      data: The secrets to store, from literals or files (repeatable).
+
+    Returns:
+      secrets: The keys that were sent, with their masked values.
+
+    Raises:
+      DuploError: If no secret is given.
+      DuploNotFound: If the workspace cannot be found.
+    """
+    if not data:
+      raise DuploError(
+          "At least one secret is required: pass --from-literal or "
+          "--from-file")
+    wid = self.find(name=name, id=id)["id"]
+    response = self.client.post(
+        f"admin/data/workspaces/{quote_plus(wid)}/secrets", data).json()
+    return unwrap_data(response)
+
+  @Command()
+  def delete_secret(self,
+                    name: args.NAME = None,
+                    id: args.ID = None,
+                    key: args.KEY = None) -> dict:
+    """Delete one secret from a workspace.
+
+    The backend cannot delete a key that contains ``/``.
+
+    Usage: CLI Usage
+      ```sh
+      duploctl workspace delete_secret <name> --key <key>
+      ```
+
+    Args:
+      name: The workspace name.
+      id: The workspace id. Skips the workspace name lookup.
+      key: The key of the secret to delete.
+
+    Returns:
+      message: A success message.
+
+    Raises:
+      DuploError: If the key is missing or invalid.
+      DuploNotFound: If the workspace or the secret cannot be found.
+    """
+    segment = key_segment(key)
+    wid = self.find(name=name, id=id)["id"]
+    self.client.delete(
+        f"admin/data/workspaces/{quote_plus(wid)}/secrets/{segment}")
+    return {"message": f"secret '{key}' deleted from "
                        f"workspace '{name or id}'"}
 
   @Command()
