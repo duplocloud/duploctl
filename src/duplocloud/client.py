@@ -1,5 +1,6 @@
 import sys
 import requests
+from urllib.parse import urljoin, urlparse
 from cachetools import cachedmethod, TTLCache
 from duplocloud.commander import Client
 from duplocloud.errors import DuploError, DuploExpiredCache, DuploNotFound, DuploConnectionError
@@ -16,6 +17,37 @@ from duplocloud.authcooldown import (
 HEADLESS_TIMEOUT = 300
 """How long to wait for a headless callback. Longer than the browser flow
 because the user has to carry the url over to another machine first."""
+
+
+def strip_waf_on_redirect(r: requests.Response, *args, **kwargs) -> requests.Response:
+  """Keep the WAF secret on the DuploCloud host.
+
+  A requests response hook. requests drops Authorization when a redirect
+  leaves the host but keeps custom headers, so X-Duplo-Waf would follow a
+  302 to S3 or an SSO page. requests copies the next hop's headers from
+  r.request, so removing the header here keeps it off every later hop.
+  A redirect to another host or port, or from https to http, drops it.
+
+  Args:
+    r: The response, possibly a redirect.
+
+  Returns:
+    The same response.
+  """
+  if r.is_redirect:
+    old = urlparse(r.url)
+    new = urlparse(urljoin(r.url, r.headers["location"]))
+    downgraded = old.scheme == "https" and new.scheme != "https"
+    if _origin(new) != _origin(old) or downgraded:
+      r.request.headers.pop("X-Duplo-Waf", None)
+  return r
+
+
+def _origin(url) -> tuple:
+  """The host and port a parsed URL points at, with the scheme's default
+  port filled in so https://portal and https://portal:443 compare equal."""
+  default = {"https": 443, "http": 80}.get(url.scheme)
+  return (url.hostname, url.port or default)
 
 
 class _NullCache(dict):
@@ -306,6 +338,7 @@ class DuploAPI():
         url=f"{self.duplo.host}/{path}",
         headers=headers,
         timeout=self.duplo.timeout,
+        hooks={"response": strip_waf_on_redirect},
         **kwargs,
       )
     except requests.exceptions.Timeout as e:
@@ -376,6 +409,7 @@ class DuploAPI():
   def _headers(self) -> dict:
     t = self.token
     return {
+      **self.duplo.request_headers(),
       'Content-Type': 'application/json',
       'Authorization': f"Bearer {t}"
     }
