@@ -2,20 +2,22 @@ from urllib.parse import quote_plus
 
 from duplocloud.controller import DuploCtl
 from duplocloud.errors import DuploError, DuploNotFound
-from duplocloud.resource import DuploResource
 from duplocloud.commander import Command, Resource
+from duplo_resource.helpdesk import HelpdeskMetadataResource
 from duplo_resource.helpdesk_client import unwrap_data
 import duplocloud.args as args
 
 
 @Resource("agent", scope="portal", client="helpdesk")
-class DuploAgent(DuploResource):
+class DuploAgent(HelpdeskMetadataResource):
   """Manage AI HelpDesk agents in DuploCloud.
 
   An agent processes AI HelpDesk tickets. Agents are resolved by name
   to their id for ticket assignment, and expose whether they stream
   responses via their ``metaData.STREAMING_ENABLED`` flag.
   """
+
+  collection = "aiagents"
 
   def __init__(self, duplo: DuploCtl):
     super().__init__(duplo)
