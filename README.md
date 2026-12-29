@@ -75,6 +75,8 @@ duploctl service list -q '[].Name'
 | `--ctx` | `DUPLO_CONTEXT` | -- | Named context from config file |
 | `--validate` | `DUPLO_VALIDATE` | `false` | Validate inputs against SDK model schemas |
 | `--dry-run` | -- | `false` | Print changes without submitting |
+| `--ci` | `DUPLO_CI` | -- | CI provider sent as `X-Duplo-CI`; the official CI integrations set it (`github`, `bitbucket`, `circleci`, `gitlab`) |
+| `--waf` | `DUPLO_WAF` | -- | Secret sent as `X-Duplo-Waf` for the DuploCloud WAF; prefer the env var from your secret store |
 
 Full argument reference: [cli.duplocloud.com/Args](https://cli.duplocloud.com/Args/)
 
