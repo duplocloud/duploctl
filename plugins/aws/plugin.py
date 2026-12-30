@@ -81,7 +81,7 @@ class DuploAWS(DuploResource):
     live_objs = s3.list_objects_v2(Bucket=bucket_name)
     live_files = [o["Key"] for o in live_objs.get("Contents", [])]
 
-    # get flat list of files in dir (includes hidden files, Python 3.10 compatible)
+    # get flat list of files in dir (includes hidden files)
     tree = [str(p.relative_to(dir)) for p in Path(dir).rglob('*')]
     files = []
     # add a trailing slash to each directory because s3 folders have a slash :/

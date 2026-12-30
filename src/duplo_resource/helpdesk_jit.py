@@ -1,11 +1,9 @@
 """Shared helpers for AI HelpDesk just-in-time credential commands.
 
 The helpdesk serializes .NET ``DateTime`` values, which carry seven
-fractional digits and a trailing ``Z``. Python 3.10's
-``datetime.fromisoformat`` rejects both, so every expiry is normalized
-here into the one format ``DuploCache.expired`` can parse.
+fractional digits and a trailing ``Z``. Every expiry is normalized here
+into the one format ``DuploCache.expired`` can parse.
 """
-import re
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
@@ -16,8 +14,6 @@ DEFAULT_LIFETIME_MINUTES = 5
 # Refresh this long before the expiry, so clock skew between this host
 # and the server never leaves a caller holding a rejected credential.
 REFRESH_MARGIN_SECONDS = 60
-
-_FRACTION = re.compile(r"\.(\d+)")
 
 
 def utc_expiry(value: Optional[str],
@@ -38,10 +34,9 @@ def utc_expiry(value: Optional[str],
     now = now or datetime.now(timezone.utc)
     return (now + timedelta(minutes=default_minutes)).strftime(EXPIRY_FORMAT)
   text = value.strip()
-  if text.endswith(("Z", "z")):
-    text = text[:-1] + "+00:00"
-  text = _FRACTION.sub(lambda m: "." + m.group(1)[:6].ljust(6, "0"), text,
-                       count=1)
+  # fromisoformat reads "Z" but not a lowercase "z"
+  if text.endswith("z"):
+    text = text[:-1] + "Z"
   parsed = datetime.fromisoformat(text)
   if parsed.tzinfo is None:
     parsed = parsed.replace(tzinfo=timezone.utc)

@@ -11,7 +11,6 @@ an old pod remains unless it is terminal (Duplo reports Ready pods as pending
 for a while after a change, and they still serve traffic). Kubernetes only
 scales an old ReplicaSet down as new pods become available.
 """
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -70,7 +69,12 @@ def replicasets_of(pods: list[dict]) -> frozenset[str]:
 
 
 def server_time(response) -> Optional[datetime]:
-  """Read the server time from a response's Date header.
+  """Read the server time at which a request arrived.
+
+  The Date header is stamped when the response is sent, so the time the
+  request took (``response.elapsed``) is taken off it. A pod the change
+  creates is then never older than this time, however long the call ran,
+  e.g. a bulk update of a long list of services.
 
   Args:
     response: An HTTP response with a headers mapping.
@@ -84,6 +88,9 @@ def server_time(response) -> Optional[datetime]:
     return None
   if parsed is None or parsed.tzinfo is None:
     return None
+  elapsed = getattr(response, "elapsed", None)
+  if isinstance(elapsed, timedelta):
+    parsed -= elapsed
   return parsed
 
 
@@ -109,10 +116,7 @@ def is_running(pod: dict) -> bool:
 
 
 def _created(pod: dict) -> datetime:
-  # Python 3.10 accepts only 3 or 6 fraction digits, so pad or truncate to 6
-  text = re.sub(r"\.(\d+)", lambda m: "." + m.group(1)[:6].ljust(6, "0"),
-                pod["CreationTimestamp"].replace("Z", "+00:00"))
-  parsed = datetime.fromisoformat(text)
+  parsed = datetime.fromisoformat(pod["CreationTimestamp"])
   return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 

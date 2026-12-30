@@ -28,28 +28,6 @@ and implementation detail belong in the PR, not here.
 - Standalone AI HelpDesk support: point `DUPLO_HOST` at the helpdesk's own URL and `DUPLO_TOKEN` at a `dahp_` API token minted from the helpdesk — no new settings; a rejected `dahp_` token now gets re-mint guidance instead of a raw 401
 - AI HelpDesk integration-test scaffolding: `helpdesk` marker, `helpdesk_ready` skip-gate fixture (no infra/tenant lifecycle; works against integrated or standalone targets), a `helpdesk` suite file, and an initial workspace lifecycle + read-only smoke suite
 - CI wiring for the `helpdesk` integration suite: suites may declare `lifecycle: false` to skip the infra/tenant lifecycle and teardown jobs; the target GHA environment's `DUPLO_HOST`/`DUPLO_TOKEN` point at a helpdesk-enabled portal or a standalone helpdesk, and publish runs the suite against `e2e_helpdesk_environment` (default `qa-helpdesk`)
-
-### Fixed
-
-- `service update_pod_label` no longer fails with a TypeError on a service that has no pod labels yet
-- `service update_image --wait` finishes when the new tag points at the same image bytes as the old one, instead of timing out with exit 152
-- `service` waits on image, config, env and label updates finish only after the previous ReplicaSet's pods are gone, so a rollout whose pods never become Ready times out instead of reporting success
-- `service restart --wait` waits for the restarted pods instead of returning before the restart starts
-- `jit update_kubeconfig` and `jit update_aws_config` no longer write the portal token into `~/.kube/config` and `~/.aws/config`; the generated commands read `DUPLO_TOKEN` from the environment instead, so export it where the token used to come from the file; contexts and profiles written by an earlier version keep their token until the command is re-run for them
-- `jit update_kubeconfig` writes to the first path in a multi-path `KUBECONFIG` instead of creating a file named after the whole value
-- `k8s_credentials update_kubeconfig` names its kubeconfig entries `<workspace>-<cluster>`, so same-named clusters in two workspaces no longer overwrite each other; entries written under the bare cluster name stay until removed
-- `service update_otherdockerconfig` copies `AgentPlatform` and `AllocationTags` to the top level, so Kubernetes services no longer fail with "Requested replicas more than the total hosts available"
-- `workspace delete`, `namespace delete` (and the other helpdesk K8s deletes), and `resource_group delete`/`deprovision` take `--force` to clear the backend's default delete protection; without it a protected record gets `--force` guidance instead of a raw backend error. `resource_group delete` on a live group now points at `deprovision` instead of clearing its protection
-- `service update_image` updates the image again on non-Kubernetes services (e.g. native Docker), fails when the backend accepts an update but returns a different image, and rejects sidecar/init updates off Kubernetes
-- `ecs update_service --wait` and `ecs apply --wait` now wait on the body's `TaskDefinition` revision under its AWS service name, so rollbacks and not-yet-started rollouts no longer report success; `apply` also honors the global `--wait`
-- `workspace update` no longer fails with a name-collision validation error against itself — the record id is now carried in the PUT body (same backend quirk as the admin resources)
-- Fixed broken links on the docs site
-- `job create --wait` no longer times out on jobs that completed after their pods left the pod listing — terminal `Complete`/`Failed` conditions are now checked before pod-count consistency
-- `pod logs` no longer crashes with `KeyError: 'Data'` when the backend returns no log data for a running pod
-- Pinned `pymdown-extensions<12.2` in the docs extras, since 12.2 breaks the mkdocstrings docs build
-
-### Added
-
 - **Headless login** (`--headless` / `--no-browser`, `DUPLO_HEADLESS`) for machines that cannot open a browser, such as a remote host over ssh or a container. duploctl prints the login url, the user opens it in a browser anywhere, and pastes back the `http://localhost:56789/?t=...` address the browser was redirected to. The token is parsed from the url and cached like any other interactive login.
   - `--headless-port` (`DUPLO_HEADLESS_PORT`) receives the callback on a fixed, forwarded port (`ssh -L 56789:localhost:56789`) instead of prompting for a paste, so it also works where there is no terminal, e.g. an AWS `credential_process` or a kubectl exec credential plugin.
   - The callback listens on loopback by default; `--headless-bind` (`DUPLO_HEADLESS_BIND`) widens it for a container whose port is published.
@@ -77,15 +55,6 @@ and implementation detail belong in the PR, not here.
 - **`config` resource** — manage the local duploctl config file from the CLI: `config view` (tokens redacted), `config get`/`set`/`unset <key>` on the current context (or `--ctx <name>`, which also creates/scaffolds missing contexts and files), and `config use <name>` to switch `current-context`. Keys are validated against a strict allowlist that already includes the upcoming AI HelpDesk keys (`environment`, `resource_group`, `helpdesk_host`, `helpdesk_token`). Config-file loading moved out of `DuploCtl` into a shared `duplocloud.config.DuploConfig` store; writes are atomic and chmod the file to `0600`, but rewriting does strip YAML comments.
 - `workspace use <name>` — kubectl-style sticky selection: validates the workspace against the portal, then persists its canonical name to the current config context (equivalent to `duploctl config set workspace <name>`).
 
-### Removed
-
-- Python 3.10 support (end-of-life October 2026); duploctl and the aws plugin now require Python 3.11+.
-- The per-command `--api-version` flag on the AI HelpDesk commands (introduced within this unreleased cycle): the backend only serves `v1` routes, which the helpdesk client now owns.
-
-- `tenant stop`/`start` now scale ASGs to zero and back (prior sizing snapshotted in the ASG's custom data), and skip ASG-managed hosts in the host sweep so the group handles them. Exclude with `--exclude asg/<name>`.
-- `tenant stop`/`start` now also stop/start ReplicationController services (k8s and native Docker, not ECS); the platform preserves replica counts. Exclude with `--exclude service/<name>`.
-- `tenant stop` treats an already-stopped Aurora cluster as benign instead of a failure.
-
 ### Changed
 
 - Python 3.14 and 3.15 are supported and tested, and 3.15 is the default for the image and CI; every dependency is updated to latest, dropping the `pytest`, `mkdocstrings`, `mkdocstrings-python` and `pymdown-extensions` caps (docs templates ported to mkdocstrings-python 2).
@@ -93,6 +62,33 @@ and implementation detail belong in the PR, not here.
 - Renovate replaces Dependabot version updates: new versions of Python dependencies, actions, runner images, base images, the devcontainer and tool versions are listed on a Dependency Dashboard issue, with a PR on request (vulnerability fixes open one directly).
 - CI runs on pull requests from a fork: the setup action falls back to the job token when the GitHub App secrets are unavailable, instead of every job failing before checkout.
 - Pinned ruff's lint `select` to the historical `E`/`F` default so ruff version bumps no longer silently change enforced rules; unpinned the ruff version.
+- `tenant stop`/`start` now scale ASGs to zero and back (prior sizing snapshotted in the ASG's custom data), and skip ASG-managed hosts in the host sweep so the group handles them. Exclude with `--exclude asg/<name>`.
+- `tenant stop`/`start` now also stop/start ReplicationController services (k8s and native Docker, not ECS); the platform preserves replica counts. Exclude with `--exclude service/<name>`.
+- `tenant stop` treats an already-stopped Aurora cluster as benign instead of a failure.
+
+### Removed
+
+- Python 3.10 support (end-of-life October 2026); duploctl and the aws plugin now require Python 3.11+.
+- The per-command `--api-version` flag on the AI HelpDesk commands (introduced within this unreleased cycle): the backend only serves `v1` routes, which the helpdesk client now owns.
+
+### Fixed
+
+- `service update_pod_label` no longer fails with a TypeError on a service that has no pod labels yet
+- `service update_image --wait` finishes when the new tag points at the same image bytes as the old one, instead of timing out with exit 152
+- `service` waits on image, config, env and label updates finish only after the previous ReplicaSet's pods are gone, so a rollout whose pods never become Ready times out instead of reporting success
+- `service restart --wait` waits for the restarted pods instead of returning before the restart starts
+- `service` waits date the change from when the portal received the request, not when it answered, so a slow `bulk_update_image` over a long `-S` list cannot leave its first services' new pods looking old
+- `jit update_kubeconfig` and `jit update_aws_config` no longer write the portal token into `~/.kube/config` and `~/.aws/config`; the generated commands read `DUPLO_TOKEN` from the environment instead, so export it where the token used to come from the file; contexts and profiles written by an earlier version keep their token until the command is re-run for them
+- `jit update_kubeconfig` writes to the first path in a multi-path `KUBECONFIG` instead of creating a file named after the whole value
+- `k8s_credentials update_kubeconfig` names its kubeconfig entries `<workspace>-<cluster>`, so same-named clusters in two workspaces no longer overwrite each other; entries written under the bare cluster name stay until removed
+- `service update_otherdockerconfig` copies `AgentPlatform` and `AllocationTags` to the top level, so Kubernetes services no longer fail with "Requested replicas more than the total hosts available"
+- `workspace delete`, `namespace delete` (and the other helpdesk K8s deletes), and `resource_group delete`/`deprovision` take `--force` to clear the backend's default delete protection; without it a protected record gets `--force` guidance instead of a raw backend error. `resource_group delete` on a live group now points at `deprovision` instead of clearing its protection
+- `service update_image` updates the image again on non-Kubernetes services (e.g. native Docker), fails when the backend accepts an update but returns a different image, and rejects sidecar/init updates off Kubernetes
+- `ecs update_service --wait` and `ecs apply --wait` now wait on the body's `TaskDefinition` revision under its AWS service name, so rollbacks and not-yet-started rollouts no longer report success; `apply` also honors the global `--wait`
+- `workspace update` no longer fails with a name-collision validation error against itself — the record id is now carried in the PUT body (same backend quirk as the admin resources)
+- Fixed broken links on the docs site
+- `job create --wait` no longer times out on jobs that completed after their pods left the pod listing — terminal `Complete`/`Failed` conditions are now checked before pod-count consistency
+- `pod logs` no longer crashes with `KeyError: 'Data'` when the backend returns no log data for a running pod
 
 ### Security
 
