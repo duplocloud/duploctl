@@ -14,6 +14,7 @@ and implementation detail belong in the PR, not here.
 
 ### Added
 
+- `--ci`/`DUPLO_CI` and `--waf`/`DUPLO_WAF` send `X-Duplo-CI`/`X-Duplo-Waf` on every DuploCloud request, and requests now identify as `User-Agent: duploctl/<version>`
 - `k8s_credentials update_kubeconfig` and `aws_credentials update_aws_config` wire AI HelpDesk JIT credentials into kubectl and the AWS CLI through the new `k8s_credentials exec_credential` and `aws_credentials credential_process` commands, which cache credentials until shortly before they expire
 - AI HelpDesk integration suite covers the agent and ticket lifecycle and the admin records (quota, command policy, persona, command policy mapping)
 - AI HelpDesk integration suite covers the ConfigMap and Secret lifecycle inside a long-lived namespace named by `DUPLO_HD_K8S_WORKSPACE` and `DUPLO_HD_K8S_NAMESPACE`; the tests skip when the two are unset
@@ -30,6 +31,10 @@ and implementation detail belong in the PR, not here.
 
 ### Fixed
 
+- `service update_pod_label` no longer fails with a TypeError on a service that has no pod labels yet
+- `service update_image --wait` finishes when the new tag points at the same image bytes as the old one, instead of timing out with exit 152
+- `service` waits on image, config, env and label updates finish only after the previous ReplicaSet's pods are gone, so a rollout whose pods never become Ready times out instead of reporting success
+- `service restart --wait` waits for the restarted pods instead of returning before the restart starts
 - `jit update_kubeconfig` and `jit update_aws_config` no longer write the portal token into `~/.kube/config` and `~/.aws/config`; the generated commands read `DUPLO_TOKEN` from the environment instead, so export it where the token used to come from the file; contexts and profiles written by an earlier version keep their token until the command is re-run for them
 - `jit update_kubeconfig` writes to the first path in a multi-path `KUBECONFIG` instead of creating a file named after the whole value
 - `k8s_credentials update_kubeconfig` names its kubeconfig entries `<workspace>-<cluster>`, so same-named clusters in two workspaces no longer overwrite each other; entries written under the bare cluster name stay until removed
@@ -74,6 +79,7 @@ and implementation detail belong in the PR, not here.
 
 ### Removed
 
+- Python 3.10 support (end-of-life October 2026); duploctl and the aws plugin now require Python 3.11+.
 - The per-command `--api-version` flag on the AI HelpDesk commands (introduced within this unreleased cycle): the backend only serves `v1` routes, which the helpdesk client now owns.
 
 - `tenant stop`/`start` now scale ASGs to zero and back (prior sizing snapshotted in the ASG's custom data), and skip ASG-managed hosts in the host sweep so the group handles them. Exclude with `--exclude asg/<name>`.
@@ -82,8 +88,18 @@ and implementation detail belong in the PR, not here.
 
 ### Changed
 
+- Python 3.14 and 3.15 are supported and tested, and 3.15 is the default for the image and CI; every dependency is updated to latest, dropping the `pytest`, `mkdocstrings`, `mkdocstrings-python` and `pymdown-extensions` caps (docs templates ported to mkdocstrings-python 2).
+- CI: third-party actions on release tags, jobs on `ubuntu-26.04`, least-privilege token permissions per job and for the GitHub App token (now minted from its client ID), and in-repo actions referenced with `$/`; workflow conventions documented in `.github/instructions/github-workflows.instructions.md`.
+- Renovate replaces Dependabot version updates: new versions of Python dependencies, actions, runner images, base images, the devcontainer and tool versions are listed on a Dependency Dashboard issue, with a PR on request (vulnerability fixes open one directly).
 - CI runs on pull requests from a fork: the setup action falls back to the job token when the GitHub App secrets are unavailable, instead of every job failing before checkout.
 - Pinned ruff's lint `select` to the historical `E`/`F` default so ruff version bumps no longer silently change enforced rules; unpinned the ruff version.
+
+### Security
+
+- Raised dependency floors past known CVEs: `requests>=2.33.0`, `urllib3>=2.8.0`, `certifi>=2026.10.18`, `pyjwt>=2.15.0`, and in the extras `GitPython>=3.2.1`, `mkdocs-material>=9.7.7`, `pymdown-extensions>=12.2`.
+- `-f`/`--cli-input` body files are parsed with `yaml.safe_load`, so YAML Python object tags are rejected instead of constructed.
+- Security scanning: the Quality workflow reports without failing, on pull requests, main and weekly (CodeQL for Python and GitHub Actions with `security-extended` queries, zizmor, a Grype image scan, pip-audit, dependency review, TruffleHog, and OpenSSF Scorecard on main); a new Lint workflow fails on ruff, now with the bandit (`S`) rules, and hadolint.
+- Workflow inputs are no longer interpolated into shell scripts, release notes reach the release by file instead of `GITHUB_ENV`, and checkout no longer persists credentials into `.git`.
 
 ## [0.4.5] - 2026-07-20
 
