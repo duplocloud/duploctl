@@ -11,7 +11,6 @@ an old pod remains unless it is terminal (Duplo reports Ready pods as pending
 for a while after a change, and they still serve traffic). Kubernetes only
 scales an old ReplicaSet down as new pods become available.
 """
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -109,10 +108,7 @@ def is_running(pod: dict) -> bool:
 
 
 def _created(pod: dict) -> datetime:
-  # Python 3.10 accepts only 3 or 6 fraction digits, so pad or truncate to 6
-  text = re.sub(r"\.(\d+)", lambda m: "." + m.group(1)[:6].ljust(6, "0"),
-                pod["CreationTimestamp"].replace("Z", "+00:00"))
-  parsed = datetime.fromisoformat(text)
+  parsed = datetime.fromisoformat(pod["CreationTimestamp"])
   return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
