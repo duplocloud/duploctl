@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -38,6 +38,18 @@ def test_replicasets_of_skips_pods_without_owner():
 
 def test_server_time_parses_date_header():
   resp = SimpleNamespace(headers={"Date": "Wed, 18 Nov 2026 20:00:00 GMT"})
+  assert server_time(resp) == T0
+
+
+def test_server_time_takes_off_the_request_time():
+  resp = SimpleNamespace(headers={"Date": "Wed, 18 Nov 2026 20:00:09 GMT"},
+                         elapsed=timedelta(seconds=9))
+  assert server_time(resp) == T0
+
+
+def test_server_time_ignores_a_non_timedelta_elapsed():
+  resp = MagicMock()
+  resp.headers = {"Date": "Wed, 18 Nov 2026 20:00:00 GMT"}
   assert server_time(resp) == T0
 
 

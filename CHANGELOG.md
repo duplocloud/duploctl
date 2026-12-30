@@ -77,6 +77,7 @@ and implementation detail belong in the PR, not here.
 - `service update_image --wait` finishes when the new tag points at the same image bytes as the old one, instead of timing out with exit 152
 - `service` waits on image, config, env and label updates finish only after the previous ReplicaSet's pods are gone, so a rollout whose pods never become Ready times out instead of reporting success
 - `service restart --wait` waits for the restarted pods instead of returning before the restart starts
+- `service` waits date the change from when the portal received the request, not when it answered, so a slow `bulk_update_image` over a long `-S` list cannot leave its first services' new pods looking old
 - `jit update_kubeconfig` and `jit update_aws_config` no longer write the portal token into `~/.kube/config` and `~/.aws/config`; the generated commands read `DUPLO_TOKEN` from the environment instead, so export it where the token used to come from the file; contexts and profiles written by an earlier version keep their token until the command is re-run for them
 - `jit update_kubeconfig` writes to the first path in a multi-path `KUBECONFIG` instead of creating a file named after the whole value
 - `k8s_credentials update_kubeconfig` names its kubeconfig entries `<workspace>-<cluster>`, so same-named clusters in two workspaces no longer overwrite each other; entries written under the bare cluster name stay until removed

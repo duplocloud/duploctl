@@ -69,7 +69,12 @@ def replicasets_of(pods: list[dict]) -> frozenset[str]:
 
 
 def server_time(response) -> Optional[datetime]:
-  """Read the server time from a response's Date header.
+  """Read the server time at which a request arrived.
+
+  The Date header is stamped when the response is sent, so the time the
+  request took (``response.elapsed``) is taken off it. A pod the change
+  creates is then never older than this time, however long the call ran,
+  e.g. a bulk update of a long list of services.
 
   Args:
     response: An HTTP response with a headers mapping.
@@ -83,6 +88,9 @@ def server_time(response) -> Optional[datetime]:
     return None
   if parsed is None or parsed.tzinfo is None:
     return None
+  elapsed = getattr(response, "elapsed", None)
+  if isinstance(elapsed, timedelta):
+    parsed -= elapsed
   return parsed
 
 
