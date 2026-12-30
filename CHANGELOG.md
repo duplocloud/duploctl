@@ -12,6 +12,8 @@ and implementation detail belong in the PR, not here.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-30
+
 ### Added
 
 - `--ci`/`DUPLO_CI` and `--waf`/`DUPLO_WAF` send `X-Duplo-CI`/`X-Duplo-Waf` on every DuploCloud request, and requests now identify as `User-Agent: duploctl/<version>`
